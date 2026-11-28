@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Project footprint assignment map for KiCad netlist comparison",
+  "type": "object",
+  "required": ["design_revision", "source", "assignments"],
+  "additionalProperties": false,
+  "properties": {
+    "design_revision": {"$ref": "#/$defs/text"},
+    "source": {
+      "type": "object",
+      "required": ["document", "revision", "section"],
+      "additionalProperties": false,
+      "properties": {
+        "document": {"$ref": "#/$defs/text"},
+        "revision": {"$ref": "#/$defs/text"},
+        "section": {"$ref": "#/$defs/text"}
+      }
+    },
+    "assignments": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[^\\s?]+$"},
+      "additionalProperties": {
+        "type": "object",
+        "required": ["schematic_footprint_id", "pcb_footprint_id"],
+        "additionalProperties": false,
+        "properties": {
+          "schematic_footprint_id": {"$ref": "#/$defs/libraryId"},
+          "pcb_footprint_id": {"$ref": "#/$defs/libraryId"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "libraryId": {
+      "type": "string",
+      "pattern": "^[^:\\r\\n]*[^:\\s][^:\\r\\n]*:[^:\\r\\n]*[^:\\s][^:\\r\\n]*$"
+    }
+  }
+}
