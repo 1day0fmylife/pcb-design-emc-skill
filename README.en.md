@@ -191,6 +191,8 @@ The DRC importer maps geometry findings to candidate rules. The board inventory 
 
 `compare-copper-gap` measures nominal clearance between straight tracks on different nets on the same copper layer. Use explicit UUID pairs or `--all-pairs` to select pairs from the tracks listed in the context. The profile provides the minimum for the net class or class pair and operating mode. [Example and scope](references/rules-engine.md#сверка-зазора-между-дорожками)
 
+`inventory-via-fence` reads the geometry of selected via rows beside a straight track. JSON records projected pitch, center-to-center distance, lateral offset, nominal dimensions, and layer span for impedance and isolation analysis. [StickHub example](references/interfaces.md#инвентарь-геометрии-via-fence-в-kicad)
+
 The official KiCad QA board was used to verify DRC export with `kicad-cli` 10.0.8. The importer found two track-width maximum violations and preserved them across different exit-code settings. [Reproducible KiCad run](examples/kicad-multinetclasses/README.md)
 
 `inventory-board path/to/file.kicad_pcb` reads board objects by UUID. The `import-drc --board path/to/file.kicad_pcb` option adds native net names, layer names, and reference designators to findings. Both operations require `pcbnew` in the selected Python environment. [Inventory fields and scope](references/rules-engine.md#чтение-платы-по-uuid)

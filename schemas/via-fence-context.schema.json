@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scope of a KiCad via fence geometry inventory",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["design_revision", "board_source", "trace_uuid", "reference_net", "reference_layer", "rows"],
+  "properties": {
+    "design_revision": {"$ref": "#/$defs/text"},
+    "board_source": {"$ref": "#/$defs/text"},
+    "board_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "trace_uuid": {"$ref": "#/$defs/uuid"},
+    "reference_net": {"$ref": "#/$defs/text"},
+    "reference_layer": {"type": "string", "pattern": "^[^\\s]+\\.Cu$"},
+    "rows": {
+      "type": "object",
+      "propertyNames": {"pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"},
+      "additionalProperties": {
+        "type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/uuid"}
+      }
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "uuid": {"type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"}
+  }
+}

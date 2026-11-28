@@ -54,6 +54,10 @@ PCBNEW_REQUIREMENTS = {
     "footprint_library_id": (*OBJECT_INVENTORY, "FOOTPRINT.GetFPID", "LIB_ID.GetLibNickname", "LIB_ID.GetLibItemName"),
     "trace_width": (*OBJECT_INVENTORY, "PCB_TRACK.GetWidth", "PCB_ARC.GetWidth"),
     "copper_gap": LINEAR_TRACE_GEOMETRY,
+    "via_fence_geometry": (
+        *LINEAR_TRACE_GEOMETRY, "LSET.CuStack", "PCB_VIA.GetPosition", "PCB_VIA.GetDrill",
+        "PCB_VIA.GetWidth", "PCB_VIA.TopLayer", "PCB_VIA.BottomLayer",
+    ),
     "copper_to_edge": LINEAR_EDGE_GEOMETRY,
     "copper_to_circular_edge": (*LINEAR_EDGE_GEOMETRY, "SHAPE_T_CIRCLE", "PCB_SHAPE.GetCenter", "PCB_SHAPE.GetRadius"),
     "copper_to_arc_edge": (*LINEAR_EDGE_GEOMETRY, "SHAPE_T_ARC", "PCB_SHAPE.GetArcMid"),
