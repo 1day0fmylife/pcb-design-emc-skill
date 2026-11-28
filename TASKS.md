@@ -60,6 +60,8 @@
 - [ ] Проверять decoupling loop, return plane, DC/DC switching loops и sensitive net vicinity.
 - [ ] Ввести полную линию source → coupling path → victim, с альтернативными гипотезами.
 - [ ] Ввести FPGA/SFP+/Ethernet differential constraints по конкретному datasheet.
+- [x] Описать, как раздельно оценивать волновое сопротивление, возвратный путь и связь между трассами с `via fence`.
+- [ ] Сравнить варианты `via fence` для выбранного канала с согласованным стеком, целевым импедансом и бюджетом связи.
 - [ ] Добавить fixture платы: correct/incorrect relays, power, mounting holes, SI/ESD.
 - [ ] Подтверждать эффективность гипотез measured data; без false EMC compliance.
 

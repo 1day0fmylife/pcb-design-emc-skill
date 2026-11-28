@@ -11,6 +11,7 @@ The skill is named `pcb-design-review`. Its repository is `pcb-design-emc-skill`
 - Schematic and PCB review covers pin mapping, footprints, placement, return paths, stackup, constraints, and schematic-to-board consistency.
 - Power review covers the power tree, sequencing, DC/DC converters, decoupling, PDN, transient response, back-powering, thermal conditions, and worst-case parameters.
 - Interface review covers Ethernet, SFP/SerDes, DDR, clocks, FPGA I/O, and control buses.
+- High-speed review evaluates characteristic impedance, the return path, and isolation between traces with grounded via fences as separate criteria. [Evaluation procedure](references/interfaces.md#волновое-сопротивление-и-ряды-заземлённых-переходных-отверстий)
 - Interference analysis traces hypotheses from a source through a coupling path to a susceptible circuit, with A/B checks, alternative explanations, and verification of fixes.
 - EMI/EMC review covers emissions, immunity, enclosure design, cables, filters, protection, and measurement planning.
 - Compromising emanations call for publicly documented coupling reduction measures and a separate professional assessment.
