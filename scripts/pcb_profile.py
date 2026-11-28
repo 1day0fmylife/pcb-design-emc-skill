@@ -35,6 +35,7 @@ if __package__:
     from .pcb_criteria import criterion_plan, parse_calendar_date, validate_matrix, validate_report_findings
     from .pcb_evidence import verify_evidence_artifacts
     from .pcb_impedance import estimate_impedance
+    from .pcb_sparameters import compare_s4p, read_s4p
     from .pcb_report_export import review_markdown, review_sarif
 else:
     from fabrication_stackup import compare_fabrication_stackup, validate_fabrication_criteria
@@ -52,6 +53,7 @@ else:
     from pcb_criteria import criterion_plan, parse_calendar_date, validate_matrix, validate_report_findings
     from pcb_evidence import verify_evidence_artifacts
     from pcb_impedance import estimate_impedance
+    from pcb_sparameters import compare_s4p, read_s4p
     from pcb_report_export import review_markdown, review_sarif
 
 
@@ -782,6 +784,12 @@ def arguments():
     impedance = commands.add_parser("estimate-impedance", help="Сравнить квазистатические оценки импеданса microstrip и GCPW")
     impedance.add_argument("--section", type=Path, help="Поперечное сечение и источники в YAML или JSON")
     impedance.add_argument("--output", type=Path, help="Новый файл JSON, по умолчанию stdout")
+    sparameters = commands.add_parser("compare-s4p", help="Сравнить S11, S21, S31 и S41 двух вариантов канала")
+    sparameters.add_argument("--baseline", type=Path, required=True, help="Базовый файл .s4p")
+    sparameters.add_argument("--candidate", type=Path, required=True, help="Файл .s4p для варианта")
+    sparameters.add_argument("--band-hz", nargs=2, required=True, metavar=("MIN", "MAX"), help="Границы полосы в Гц")
+    sparameters.add_argument("--design-revision", help="Ревизия модели или измеренной платы")
+    sparameters.add_argument("--output", type=Path, help="Новый файл JSON, по умолчанию stdout")
     stackup = commands.add_parser("inventory-stackup", help="Прочитать физический стек, записанный в KiCad PCB")
     stackup.add_argument("board", type=Path, help="Плата .kicad_pcb")
     stackup.add_argument("--output", type=Path, help="Новый файл JSON, по умолчанию stdout")
@@ -904,6 +912,11 @@ def main():
                 raise ValueError("Для расчёта импеданса укажите выходной файл .json")
             section, artifact = review.load_criteria_artifact(args.section, "impedance-cross-section")
             emit(as_json(estimate_impedance(section) | {"section_artifact": artifact}), args.output)
+        elif args.command == "compare-s4p":
+            if args.output and args.output.suffix.lower() != ".json":
+                raise ValueError("Для сравнения S-параметров укажите выходной файл .json")
+            result = compare_s4p(read_s4p(args.baseline), read_s4p(args.candidate), args.band_hz, args.design_revision)
+            emit(as_json(result), args.output)
         elif args.command == "compare-netlist":
             if args.output and args.output.suffix.lower() != ".json":
                 raise ValueError("Для сверки нетлиста укажите выходной файл .json")
