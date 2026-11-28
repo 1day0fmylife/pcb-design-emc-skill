@@ -34,6 +34,7 @@ if __package__:
     from .mechanical_holes import compare_mechanical_holes, validate_mechanical_criteria
     from .pcb_criteria import criterion_plan, parse_calendar_date, validate_matrix, validate_report_findings
     from .pcb_evidence import verify_evidence_artifacts
+    from .pcb_impedance import estimate_impedance
     from .pcb_report_export import review_markdown, review_sarif
 else:
     from fabrication_stackup import compare_fabrication_stackup, validate_fabrication_criteria
@@ -50,6 +51,7 @@ else:
     from mechanical_holes import compare_mechanical_holes, validate_mechanical_criteria
     from pcb_criteria import criterion_plan, parse_calendar_date, validate_matrix, validate_report_findings
     from pcb_evidence import verify_evidence_artifacts
+    from pcb_impedance import estimate_impedance
     from pcb_report_export import review_markdown, review_sarif
 
 
@@ -130,7 +132,8 @@ class ProfileReview:
         self.profiles = root / "profiles"
         self.validators = {}
         for name in ("profile", "catalog", "profile-checks", "report", "kicad-drc", "kicad-erc", "kicad-context",
-                     "kicad-footprint-map", "via-fence-context", "fabrication-stackup", "mechanical-holes"):
+                     "kicad-footprint-map", "via-fence-context", "fabrication-stackup", "mechanical-holes",
+                     "impedance-cross-section"):
             schema_path = root / "schemas" / f"{name}.schema.json"
             schema = load_document(schema_path)
             try:
@@ -545,6 +548,8 @@ class ProfileReview:
         self.check_names(MECHANICAL_RULE_IDS, self.rules, "compare-mounting")
         for path in sorted((self.root / "examples").glob("mechanical-holes*.yaml")):
             validate_mechanical_criteria(self.load_validated(path, "mechanical-holes"))
+        for path in sorted((self.root / "examples").glob("impedance-cross-section*.yaml")):
+            self.load_validated(path, "impedance-cross-section")
         return len(paths)
 
     def built_in_paths(self):
@@ -774,6 +779,9 @@ def arguments():
     via_fence.add_argument("--board", type=Path, help="Плата .kicad_pcb")
     via_fence.add_argument("--context", type=Path, help="Трасса, опорная сеть, слой и ряды UUID в YAML или JSON")
     via_fence.add_argument("--output", type=Path, help="Новый файл JSON, по умолчанию stdout")
+    impedance = commands.add_parser("estimate-impedance", help="Сравнить квазистатические оценки импеданса microstrip и GCPW")
+    impedance.add_argument("--section", type=Path, help="Поперечное сечение и источники в YAML или JSON")
+    impedance.add_argument("--output", type=Path, help="Новый файл JSON, по умолчанию stdout")
     stackup = commands.add_parser("inventory-stackup", help="Прочитать физический стек, записанный в KiCad PCB")
     stackup.add_argument("board", type=Path, help="Плата .kicad_pcb")
     stackup.add_argument("--output", type=Path, help="Новый файл JSON, по умолчанию stdout")
@@ -891,6 +899,11 @@ def main():
             if args.output and args.output.suffix.lower() != ".json":
                 raise ValueError("Для инвентаря via fence укажите выходной файл .json")
             emit(as_json(review.inventory_via_fence(args.board, args.context)), args.output)
+        elif args.command == "estimate-impedance":
+            if args.output and args.output.suffix.lower() != ".json":
+                raise ValueError("Для расчёта импеданса укажите выходной файл .json")
+            section, artifact = review.load_criteria_artifact(args.section, "impedance-cross-section")
+            emit(as_json(estimate_impedance(section) | {"section_artifact": artifact}), args.output)
         elif args.command == "compare-netlist":
             if args.output and args.output.suffix.lower() != ".json":
                 raise ValueError("Для сверки нетлиста укажите выходной файл .json")

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dimensions and provenance for a quasi-static single-ended cross-section comparison",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "design_revision": {"anyOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]},
+    "trace_width_mm": {"$ref": "#/$defs/positive"},
+    "height_to_reference_mm": {"$ref": "#/$defs/positive"},
+    "coplanar_gap_mm": {"$ref": "#/$defs/positive"},
+    "relative_permittivity": {
+      "anyOf": [{"type": "number", "minimum": 1}, {"type": "null"}]
+    },
+    "geometry_source": {"$ref": "#/$defs/source"},
+    "dielectric_source": {"$ref": "#/$defs/source"}
+  },
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "positive": {"anyOf": [{"type": "number", "exclusiveMinimum": 0}, {"type": "null"}]},
+    "source": {
+      "type": ["object", "null"],
+      "required": ["document", "revision", "section"],
+      "additionalProperties": false,
+      "properties": {
+        "document": {"$ref": "#/$defs/text"},
+        "revision": {"$ref": "#/$defs/text"},
+        "section": {"$ref": "#/$defs/text"}
+      }
+    }
+  }
+}
