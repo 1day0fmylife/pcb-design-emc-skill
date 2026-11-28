@@ -54,9 +54,49 @@ class NetlistComparisonTest(unittest.TestCase):
             },
         }
 
-    def run_comparison(self, revision="A", *, check_footprints=False):
+    def run_comparison(self, revision="A", *, check_footprints=False, footprint_map=None):
         return compare_netlist(self.board, read_kicad_netlist(self.netlist_path), revision,
-                               check_footprints=check_footprints)
+                               check_footprints=check_footprints, footprint_map=footprint_map)
+
+    def footprint_map_fixture(self):
+        xml = XML.replace('<comp ref="U1"/>', '<comp ref="U1"><footprint>Vendor:Part</footprint></comp>')
+        xml = xml.replace('<comp ref="R2"/>', '<comp ref="R2"><footprint>Resistors:R0603</footprint></comp>')
+        self.netlist_path.write_text(xml, encoding="utf-8")
+        self.board["items"]["u"]["library_id"] = "Project:Part"
+        self.board["items"]["r"]["library_id"] = "Resistors:R0603"
+        return {
+            "design_revision": "A",
+            "source": {"document": "Fixture design decision", "revision": "A", "section": "U1"},
+            "assignments": {"U1": {"schematic_footprint_id": "Vendor:Part", "pcb_footprint_id": "Project:Part"}},
+        }
+
+    def test_footprint_map_uses_both_ids_and_preserves_unmapped_checks(self):
+        mapping = self.footprint_map_fixture()
+        self.assertEqual(self.run_comparison(check_footprints=True)["overall_status"], "FAIL")
+        mapped = self.run_comparison(footprint_map=mapping)
+        self.assertEqual(mapped["overall_status"], "PASS")
+        row, = mapped["footprint_assignment"]["mapped_matches"]
+        self.assertEqual((row["kind"], row["refdes"], row["footprint_uuid"]), ("footprint_map_match", "U1", "u"))
+        self.assertEqual(row["map_expected"], mapping["assignments"]["U1"])
+        self.assertEqual(mapped["footprint_assignment"]["map_source"], mapping["source"])
+        self.board["items"]["u"]["library_id"] = "Vendor:Part"
+        self.board["items"]["r"]["library_id"] = "Project:R0603"
+        mismatch = self.run_comparison(footprint_map=mapping)
+        self.assertEqual(mismatch["overall_status"], "FAIL")
+        self.assertEqual({row["refdes"]: row["kind"] for row in mismatch["findings"]},
+                         {"U1": "footprint_map_mismatch", "R2": "footprint_assignment_mismatch"})
+
+    def test_wrong_revision_and_unmatched_map_rows_require_review(self):
+        mapping = self.footprint_map_fixture()
+        mismatched = self.run_comparison("B", footprint_map=mapping)
+        self.assertEqual(mismatched["overall_status"], "REVIEW_REQUIRED")
+        self.assertEqual(mismatched["footprint_assignment"]["mapped_matches"], [])
+        self.assertIn("footprint_map_revision_mismatch", {row["kind"] for row in mismatched["findings"]})
+        mapping["assignments"]["X1"] = mapping["assignments"]["U1"]
+        unknown = self.run_comparison(footprint_map=mapping)
+        self.assertEqual(unknown["overall_status"], "REVIEW_REQUIRED")
+        row, = unknown["findings"]
+        self.assertEqual((row["kind"], row["refdes"]), ("footprint_map_refdes_unmatched", "X1"))
 
     def test_matching_pins_allow_explicit_no_connect_to_have_no_net(self):
         result = self.run_comparison()
@@ -205,6 +245,17 @@ class NetlistComparisonTest(unittest.TestCase):
         self.assertEqual((row["kind"], row["refdes"], row["pcb_footprint_id"]),
                          ("footprint_assignment_mismatch", "C1", footprint_id))
         self.assertEqual(changed_footprint["checked_pins"], clean["checked_pins"])
+        mapping = {
+            "design_revision": "demo",
+            "source": {"document": "Test fixture", "revision": "A", "section": "C1"},
+            "assignments": {"C1": {"schematic_footprint_id": assigned.text, "pcb_footprint_id": footprint_id}},
+        }
+        map_path = directory / "map.json"
+        map_path.write_text(json.dumps(mapping), encoding="utf-8")
+        mapped = json.loads(subprocess.check_output(command + ["--footprint-map", str(map_path)], timeout=30))
+        self.assertEqual(mapped["overall_status"], "PASS")
+        self.assertEqual(mapped["footprint_assignment"]["map_artifact"]["sha256"], sha256(map_path.read_bytes()).hexdigest())
+        self.assertEqual([row["refdes"] for row in mapped["footprint_assignment"]["mapped_matches"]], ["C1"])
         assigned.text = footprint_id
         original = tree.find("./nets/net[@name='/VPP/MCLR']")
         modified = tree.find("./nets/net[@name='GND']")

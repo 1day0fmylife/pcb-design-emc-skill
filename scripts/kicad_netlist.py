@@ -91,20 +91,28 @@ def complete_library_id(value):
     return bool(library.strip() and name.strip() and ":" not in name)
 
 
-def compare_footprint_assignment(refdes, uuid, schematic_id, pcb_id):
+def compare_footprint_assignment(refdes, uuid, schematic_id, pcb_id, *, expected=None, map_confirmed=False):
     row = {"rule_id": FOOTPRINT_RULE_ID, "refdes": refdes, "footprint_uuid": uuid,
            "schematic_footprint_id": schematic_id, "pcb_footprint_id": pcb_id}
+    if expected is not None:
+        row["map_expected"] = expected
     missing = [field for field, value in (("schematic", schematic_id), ("board", pcb_id))
                if not complete_library_id(value)]
     if missing:
         return row | {"status": "REVIEW_REQUIRED", "kind": "unresolved_footprint_assignment",
                       "unresolved_sources": missing}
+    if expected is not None:
+        if not map_confirmed:
+            return row | {"status": "REVIEW_REQUIRED", "kind": "footprint_map_revision_unconfirmed"}
+        if (schematic_id, pcb_id) != (expected["schematic_footprint_id"], expected["pcb_footprint_id"]):
+            return row | {"status": "FAIL", "kind": "footprint_map_mismatch"}
+        return row | {"status": "PASS", "kind": "footprint_map_match"}
     if schematic_id != pcb_id:
         return row | {"status": "FAIL", "kind": "footprint_assignment_mismatch"}
     return row | {"status": "PASS"}
 
 
-def compare_components(board_items, netlist, *, check_footprints):
+def compare_components(board_items, netlist, *, check_footprints, assignments, map_confirmed):
     footprints = defaultdict(list)
     board_only = set()
     pads = defaultdict(list)
@@ -150,6 +158,7 @@ def compare_components(board_items, netlist, *, check_footprints):
 
     components = netlist["components"]
     checked_footprints = 0
+    mapped_matches = []
     complete_references = not any(item["kind"] == "unannotated_footprint" for item in findings)
     for refdes in sorted(footprints.keys() | components):
         matches = footprints.get(refdes, ())
@@ -165,13 +174,21 @@ def compare_components(board_items, netlist, *, check_footprints):
         elif check_footprints:
             uuid, = matches
             schematic_id = netlist.get("footprint_assignments", {}).get(refdes)
-            row = compare_footprint_assignment(refdes, uuid, schematic_id, board_items[uuid].get("library_id"))
+            row = compare_footprint_assignment(
+                refdes, uuid, schematic_id, board_items[uuid].get("library_id"),
+                expected=assignments.get(refdes), map_confirmed=map_confirmed,
+            )
             if row["status"] != "REVIEW_REQUIRED":
                 checked_footprints += 1
             if row["status"] != "PASS":
                 findings.append(row)
+            elif refdes in assignments:
+                mapped_matches.append(row)
 
     comparable = {refdes for refdes in footprints.keys() & components if len(footprints[refdes]) == 1}
+    for refdes in sorted(assignments.keys() - comparable):
+        findings.append({"status": "REVIEW_REQUIRED", "kind": "footprint_map_refdes_unmatched",
+                         "rule_id": FOOTPRINT_RULE_ID, "refdes": refdes, "map_expected": assignments[refdes]})
     ambiguous_nets = {name for name, originals in pcb_net_names.items() if len(originals) > 1}
     expected = netlist["pins"]
     keys = {key for key in expected.keys() | pads.keys() | unclassified.keys() if key[0] in comparable}
@@ -210,10 +227,10 @@ def compare_components(board_items, netlist, *, check_footprints):
                 findings.append(evidence | unresolved)
                 continue
             checked += 1
-    return findings, checked, len(comparable), checked_footprints
+    return findings, checked, len(comparable), checked_footprints, mapped_matches
 
 
-def compare_netlist(board, netlist, design_revision, *, check_footprints=False):
+def compare_netlist(board, netlist, design_revision, *, check_footprints=False, footprint_map=None):
     findings = []
     missing = []
     if board is None:
@@ -232,10 +249,15 @@ def compare_netlist(board, netlist, design_revision, *, check_footprints=False):
     if netlist is not None:
         findings.extend(problem | {"status": "REVIEW_REQUIRED"} for problem in netlist["problems"])
 
+    check_footprints = check_footprints or footprint_map is not None
+    assignments = footprint_map["assignments"] if footprint_map is not None else {}
+    map_confirmed = footprint_map is not None and footprint_map["design_revision"] == design_revision
     checked = matched = checked_footprints = 0
+    mapped_matches = []
     if board is not None and netlist is not None and not findings:
-        findings, checked, matched, checked_footprints = compare_components(
-            board["items"], netlist, check_footprints=check_footprints
+        findings, checked, matched, checked_footprints, mapped_matches = compare_components(
+            board["items"], netlist, check_footprints=check_footprints,
+            assignments=assignments, map_confirmed=map_confirmed,
         )
         if not checked and not findings:
             findings.append({"status": "REVIEW_REQUIRED", "kind": "no_comparable_pins"})
@@ -243,6 +265,9 @@ def compare_netlist(board, netlist, design_revision, *, check_footprints=False):
         findings = [item | {"status": "REVIEW_REQUIRED"} for item in findings]
     for field in missing:
         findings.append({"status": "REVIEW_REQUIRED", "kind": "missing_input", "field": field})
+    if footprint_map is not None and not map_confirmed:
+        findings.append({"status": "REVIEW_REQUIRED", "kind": "footprint_map_revision_mismatch",
+                         "rule_id": FOOTPRINT_RULE_ID, "map_design_revision": footprint_map["design_revision"]})
 
     counts = Counter(item["status"] for item in findings)
     overall = "FAIL" if counts["FAIL"] else "REVIEW_REQUIRED" if findings else "PASS"
@@ -264,4 +289,9 @@ def compare_netlist(board, netlist, design_revision, *, check_footprints=False):
     }
     if check_footprints:
         report["footprint_assignment"] = {"rule_id": FOOTPRINT_RULE_ID, "checked_count": checked_footprints}
+    if footprint_map is not None:
+        report["footprint_assignment"].update(
+            map_design_revision=footprint_map["design_revision"], map_source=footprint_map["source"],
+            mapped_matches=mapped_matches,
+        )
     return report

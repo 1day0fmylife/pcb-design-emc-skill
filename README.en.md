@@ -198,6 +198,8 @@ The official KiCad QA board was used to verify DRC export with `kicad-cli` 10.0.
 
 `compare-netlist --check-footprints` also compares `Library:Footprint` identifiers for unambiguously matched reference designators. A mismatch records the footprint UUID and both identifiers. Incomplete assignments require review. [Footprint assignment checks](references/rules-engine.md#сверка-назначений-посадочных-мест)
 
+`--footprint-map` applies approved identifier pairs to individual reference designators in a specified revision. The report records the source and SHA-256 of the map. All other components are checked by exact identifier comparison. [Footprint assignment map](references/rules-engine.md#таблица-соответствий-посадочных-мест)
+
 If the installed `pcbnew` cannot determine whether there is copper around an NPTH pad, hole geometry remains available. Netlist comparison marks affected pins `REVIEW_REQUIRED` and retains their pad UUIDs. [Board inventory](references/rules-engine.md#чтение-платы-по-uuid)
 
 `inventory-stackup` reads the physical stackup from the native PCB using local `pcbnew`. JSON records the layer and sublayer order and explicitly stored thicknesses, materials, and dielectric properties. A missing or incomplete stackup is marked `REVIEW_REQUIRED`. [Format and usage](references/rules-engine.md#физический-стек-платы)

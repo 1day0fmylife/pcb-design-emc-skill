@@ -128,7 +128,7 @@ class ProfileReview:
         self.profiles = root / "profiles"
         self.validators = {}
         for name in ("profile", "catalog", "profile-checks", "report", "kicad-drc", "kicad-erc", "kicad-context",
-                     "fabrication-stackup", "mechanical-holes"):
+                     "kicad-footprint-map", "fabrication-stackup", "mechanical-holes"):
             schema_path = root / "schemas" / f"{name}.schema.json"
             schema = load_document(schema_path)
             try:
@@ -801,6 +801,7 @@ def arguments():
     parity.add_argument("--netlist", type=Path, help="XML-нетлист из KiCad")
     parity.add_argument("--design-revision", help="Общая ревизия схемы и платы")
     parity.add_argument("--check-footprints", action="store_true", help="Сверить назначения Library:Footprint по RefDes")
+    parity.add_argument("--footprint-map", type=Path, help="Применить таблицу назначений проекта по RefDes из YAML или JSON")
     parity.add_argument("--output", type=Path, help="Новый файл JSON, по умолчанию stdout")
     return parser
 
@@ -875,9 +876,14 @@ def main():
         elif args.command == "compare-netlist":
             if args.output and args.output.suffix.lower() != ".json":
                 raise ValueError("Для сверки нетлиста укажите выходной файл .json")
+            footprint_map, artifact = review.load_criteria_artifact(args.footprint_map, "kicad-footprint-map")
             netlist = read_kicad_netlist(args.netlist) if args.netlist is not None else None
             board = read_board_inventory(args.board) if args.board is not None else None
-            result = compare_netlist(board, netlist, args.design_revision, check_footprints=args.check_footprints)
+            result = compare_netlist(
+                board, netlist, args.design_revision, check_footprints=args.check_footprints, footprint_map=footprint_map
+            )
+            if artifact is not None:
+                result["footprint_assignment"]["map_artifact"] = artifact
             emit(as_json(result), args.output)
         elif args.command == "compare-stackup":
             if args.output and args.output.suffix.lower() != ".json":
