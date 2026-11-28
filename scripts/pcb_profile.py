@@ -29,6 +29,7 @@ if __package__:
     from .kicad_netlist import compare_netlist, read_kicad_netlist
     from .kicad_probe import probe_kicad
     from .kicad_trace_width import compare_trace_width
+    from .kicad_via_fence import inventory_via_fence
     from .mechanical_holes import RULE_IDS as MECHANICAL_RULE_IDS
     from .mechanical_holes import compare_mechanical_holes, validate_mechanical_criteria
     from .pcb_criteria import criterion_plan, parse_calendar_date, validate_matrix, validate_report_findings
@@ -44,6 +45,7 @@ else:
     from kicad_netlist import compare_netlist, read_kicad_netlist
     from kicad_probe import probe_kicad
     from kicad_trace_width import compare_trace_width
+    from kicad_via_fence import inventory_via_fence
     from mechanical_holes import RULE_IDS as MECHANICAL_RULE_IDS
     from mechanical_holes import compare_mechanical_holes, validate_mechanical_criteria
     from pcb_criteria import criterion_plan, parse_calendar_date, validate_matrix, validate_report_findings
@@ -128,7 +130,7 @@ class ProfileReview:
         self.profiles = root / "profiles"
         self.validators = {}
         for name in ("profile", "catalog", "profile-checks", "report", "kicad-drc", "kicad-erc", "kicad-context",
-                     "kicad-footprint-map", "fabrication-stackup", "mechanical-holes"):
+                     "kicad-footprint-map", "via-fence-context", "fabrication-stackup", "mechanical-holes"):
             schema_path = root / "schemas" / f"{name}.schema.json"
             schema = load_document(schema_path)
             try:
@@ -516,6 +518,14 @@ class ProfileReview:
         result = compare_copper_gap(profile, board, context, self.analyze(profile), all_pairs=all_pairs)
         return result | {"context_artifact": artifact}
 
+    def inventory_via_fence(self, board_path, context_path):
+        context, artifact = self.load_criteria_artifact(context_path, "via-fence-context")
+        scope = context or {}
+        trace_uuids = {context["trace_uuid"]} if context is not None else set()
+        via_uuids = {uuid for row in scope.get("rows", {}).values() for uuid in row}
+        board = read_board_inventory(board_path, gap_traces=trace_uuids, via_uuids=via_uuids) if board_path else None
+        return inventory_via_fence(board, context) | {"context_artifact": artifact}
+
     def validate(self, extra_paths):
         paths = self.built_in_paths()
         identifiers = set()
@@ -760,6 +770,10 @@ def arguments():
     inventory = commands.add_parser("inventory-board", help="Прочитать объекты платы KiCad по UUID")
     inventory.add_argument("board", type=Path, help="Плата .kicad_pcb")
     inventory.add_argument("--output", type=Path, help="Новый файл JSON, по умолчанию stdout")
+    via_fence = commands.add_parser("inventory-via-fence", help="Измерить геометрию рядов vias у прямой трассы")
+    via_fence.add_argument("--board", type=Path, help="Плата .kicad_pcb")
+    via_fence.add_argument("--context", type=Path, help="Трасса, опорная сеть, слой и ряды UUID в YAML или JSON")
+    via_fence.add_argument("--output", type=Path, help="Новый файл JSON, по умолчанию stdout")
     stackup = commands.add_parser("inventory-stackup", help="Прочитать физический стек, записанный в KiCad PCB")
     stackup.add_argument("board", type=Path, help="Плата .kicad_pcb")
     stackup.add_argument("--output", type=Path, help="Новый файл JSON, по умолчанию stdout")
@@ -873,6 +887,10 @@ def main():
                 raise ValueError("Для инвентаря укажите выходной файл .json")
             emit(as_json(read_board_inventory(args.board, stackup_only=args.command == "inventory-stackup")),
                  args.output)
+        elif args.command == "inventory-via-fence":
+            if args.output and args.output.suffix.lower() != ".json":
+                raise ValueError("Для инвентаря via fence укажите выходной файл .json")
+            emit(as_json(review.inventory_via_fence(args.board, args.context)), args.output)
         elif args.command == "compare-netlist":
             if args.output and args.output.suffix.lower() != ".json":
                 raise ValueError("Для сверки нетлиста укажите выходной файл .json")

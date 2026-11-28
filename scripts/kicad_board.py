@@ -17,7 +17,7 @@ NIL_UUID = "00000000-0000-0000-0000-000000000000"
 TRACE_KINDS = {"PCB_TRACK", "PCB_ARC"}
 
 
-def read_board_inventory(path, *, stackup_only=False, edge_traces=None, gap_traces=None):
+def read_board_inventory(path, *, stackup_only=False, edge_traces=None, gap_traces=None, via_uuids=None):
     if path.suffix.lower() != ".kicad_pcb":
         raise ValueError("Для инвентаризации укажите файл .kicad_pcb")
     try:
@@ -45,6 +45,8 @@ def read_board_inventory(path, *, stackup_only=False, edge_traces=None, gap_trac
                 inventory["edge_geometry"] = collect_edge_geometry(board, pcbnew, set(edge_traces))
             if gap_traces is not None:
                 inventory["trace_geometry"] = collect_trace_geometry(board, pcbnew, gap_traces)
+            if via_uuids is not None:
+                inventory["via_geometry"] = collect_via_geometry(board, via_uuids)
     except (AttributeError, RuntimeError, TypeError) as error:
         raise ValueError(f"Ошибка чтения {path} через pcbnew — {error}") from error
 
@@ -170,6 +172,32 @@ def collect_trace_geometry(board, pcbnew, trace_uuids):
     return {"tracks": tracks, "units_per_mm": pcbnew.FromMM(1)}
 
 
+def collect_via_geometry(board, via_uuids):
+    copper = list(board.GetEnabledLayers().CuStack())
+    names = {layer: str(board.GetStandardLayerName(layer)) for layer in copper}
+    positions = {layer: index for index, layer in enumerate(copper)}
+    vias = {}
+    for item in board.GetTracks():
+        if item.GetClass() != "PCB_VIA":
+            continue
+        uuid = str(item.m_Uuid.AsString()).lower()
+        if uuid not in via_uuids:
+            continue
+        top, bottom = positions.get(item.TopLayer()), positions.get(item.BottomLayer())
+        layers = copper[top:bottom + 1] if top is not None and bottom is not None and top < bottom else []
+        diameters = {}
+        try:
+            diameters = {names[layer]: width for layer in layers if (width := item.GetWidth(layer)) > 0}
+        except TypeError:
+            # Some pcbnew versions expose the width only without a layer argument.
+            pass
+        vias[uuid] = {
+            "center": point_iu(item.GetPosition()), "drill": item.GetDrill(),
+            "span_layers": [names[layer] for layer in layers], "pad_diameters": diameters,
+        }
+    return {"copper_layers": list(names.values()), "vias": vias}
+
+
 def trace_scope_blockers(board, context, revision):
     blockers = []
     if board is None:
@@ -182,13 +210,19 @@ def trace_scope_blockers(board, context, revision):
         blockers.append("mode_missing")
     if not (context or {}).get("items"):
         blockers.append("trace_scope_empty")
-    if board is not None and context is not None:
-        source = context["board_source"].replace("\\", "/").rsplit("/", 1)[-1]
-        name = board["source"].replace("\\", "/").rsplit("/", 1)[-1]
-        if source != name:
-            blockers.append("board_source_mismatch")
-        if context.get("board_sha256", board["board_sha256"]) != board["board_sha256"]:
-            blockers.append("board_sha256_mismatch")
+    return blockers + board_context_mismatches(board, context)
+
+
+def board_context_mismatches(board, context):
+    blockers = []
+    if board is None or context is None:
+        return blockers
+    source = context["board_source"].replace("\\", "/").rsplit("/", 1)[-1]
+    name = board["source"].replace("\\", "/").rsplit("/", 1)[-1]
+    if source != name:
+        blockers.append("board_source_mismatch")
+    if context.get("board_sha256", board["board_sha256"]) != board["board_sha256"]:
+        blockers.append("board_sha256_mismatch")
     return blockers
 
 
