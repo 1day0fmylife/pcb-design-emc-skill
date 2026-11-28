@@ -1,0 +1,13 @@
+design_revision: ADI-TABLE-1-STUDY
+trace_width_mm: 0.292
+height_to_reference_mm: 0.152
+coplanar_gap_mm: 0.152
+relative_permittivity: 3.8
+geometry_source:
+  document: PCBs Layout Guidelines for RF & Mixed-Signal
+  revision: Online article accessed 2026-11-29
+  section: Table 1, first microstrip example. The study sets the coplanar gap equal to the substrate height.
+dielectric_source:
+  document: PCBs Layout Guidelines for RF & Mixed-Signal
+  revision: Online article accessed 2026-11-29
+  section: Table 1, first microstrip example, Prepreg permittivity

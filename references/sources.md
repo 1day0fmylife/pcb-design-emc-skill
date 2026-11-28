@@ -12,6 +12,8 @@
 - Analog Devices. Геометрия GCPW и сшивка боковой земли с опорной плоскостью. [PCBs Layout Guidelines for RF & Mixed-Signal](https://www.analog.com/en/resources/technical-articles/pcbs-layout-guidelines-for-rf--mixedsignal.html)
 - Analog Devices. Измерения связи между линиями и влияния переходов между слоями. [High Fidelity PCB Design for Multichannel Beamformers — Part 2](https://www.analog.com/en/resources/analog-dialogue/articles/high-fidelity-pcb-design-part-2.html)
 - Frontiers in Communications and Networks, 2021. Сравнение изготовленных копланарных линий без рядов отверстий и с ними при близком волновом сопротивлении. [Performance Enhancement of mm-Wave Phased Arrays](https://doi.org/10.3389/frcmn.2021.741533)
+- E. Hammerstad, Ø. Jensen, 1980. Квазистатические параметры микрополосковой линии. [Accurate Models for Microstrip Computer-Aided Design](https://doi.org/10.1109/MWSYM.1980.1124303)
+- G. Ghione, C. U. Naldi, 1987. Квазистатические параметры копланарной линии с нижней опорной плоскостью. [Coplanar Waveguides for MMIC Applications](https://doi.org/10.1109/TMTT.1987.1133637)
 
 При работе с реальной платой дополни реестр datasheet, errata, hardware design guide и reference layout выбранных ИС, IBIS/S-parameter моделями и данными изготовителя stackup. Для каждой использованной версии зафиксируй документ, ревизию/дату, раздел, URL, применимый корпус/вариант и ограничение доступа. Недоступные NDA-материалы обозначай TBD, не восстанавливай их по догадкам.
 
