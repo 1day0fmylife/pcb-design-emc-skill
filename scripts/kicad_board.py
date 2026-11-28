@@ -7,8 +7,10 @@ from math import atan2, degrees
 
 if __package__:
     from .kicad_stackup import collect_stackup
+    from .pcb_arcs import arc_chords, arc_from_points
 else:
     from kicad_stackup import collect_stackup
+    from pcb_arcs import arc_chords, arc_from_points
 
 
 NIL_UUID = "00000000-0000-0000-0000-000000000000"
@@ -102,6 +104,7 @@ def segment_iu(item):
 def collect_edge_geometry(board, pcbnew, trace_uuids):
     segments = []
     circles = []
+    arcs = []
     issues = []
     footprint_edges = []
     footprint_graphics = chain.from_iterable(footprint.GraphicalItems() for footprint in board.GetFootprints())
@@ -133,14 +136,27 @@ def collect_edge_geometry(board, pcbnew, trace_uuids):
                 issues.append({"reason": "zero_radius_outline_circle", "uuid": uuid})
             else:
                 circles.append((uuid, (center, item.GetRadius())))
+        elif (
+            board_level and item.GetClass() == "PCB_SHAPE"
+            and item.GetShape() == getattr(pcbnew, "SHAPE_T_ARC", None) and hasattr(item, "GetArcMid")
+        ):
+            start, end = segment_iu(item)
+            arc = arc_from_points(start, point_iu(item.GetArcMid()), end)
+            approximation = arc_chords(arc, pcbnew.FromMM(1)) if arc is not None else None
+            if approximation is None:
+                issues.append({"reason": "invalid_outline_arc", "uuid": uuid})
+            else:
+                chords, error = approximation
+                arcs.append((uuid, {"curve": arc, "chords": chords, "error": error}))
         else:
             issues.append({"reason": "unsupported_outline_shape", "uuid": uuid})
 
-    if circles and not issues and footprint_edges:
-        issues.append({"reason": "footprint_outline_with_circles_unconfirmed", "edge_uuids": footprint_edges})
-    return {"outline_segments": segments, "outline_circles": circles, "outline_issues": issues} | (
-        collect_trace_geometry(board, pcbnew, trace_uuids)
-    )
+    if (circles or arcs) and not issues and footprint_edges:
+        reason = "footprint_outline_with_arcs_unconfirmed" if arcs else "footprint_outline_with_circles_unconfirmed"
+        issues.append({"reason": reason, "edge_uuids": footprint_edges})
+    return {
+        "outline_segments": segments, "outline_circles": circles, "outline_arcs": arcs, "outline_issues": issues,
+    } | collect_trace_geometry(board, pcbnew, trace_uuids)
 
 
 def collect_trace_geometry(board, pcbnew, trace_uuids):

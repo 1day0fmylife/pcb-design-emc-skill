@@ -56,6 +56,7 @@ PCBNEW_REQUIREMENTS = {
     "copper_gap": LINEAR_TRACE_GEOMETRY,
     "copper_to_edge": LINEAR_EDGE_GEOMETRY,
     "copper_to_circular_edge": (*LINEAR_EDGE_GEOMETRY, "SHAPE_T_CIRCLE", "PCB_SHAPE.GetCenter", "PCB_SHAPE.GetRadius"),
+    "copper_to_arc_edge": (*LINEAR_EDGE_GEOMETRY, "SHAPE_T_ARC", "PCB_SHAPE.GetArcMid"),
 }
 
 

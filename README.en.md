@@ -186,7 +186,7 @@ The DRC importer maps geometry findings to candidate rules. The board inventory 
 
 `compare-trace-width` reads straight and arc track widths from the PCB and checks them against the profile minimum or maximum. The user selects tracks by UUID. JSON output records the width, criterion, and source. [Example and scope](references/rules-engine.md#сверка-ширины-дорожек)
 
-`compare-copper-edge` measures nominal clearance from selected straight tracks to a closed `Edge.Cuts` outline. It supports segments, rectangles, and board-level circles, including round boards and round cutouts. [Inputs and coverage](references/rules-engine.md#сверка-зазора-меди-до-края)
+`compare-copper-edge` measures nominal clearance from selected straight tracks to a closed `Edge.Cuts` outline. It supports segments, rectangles, circles, and arcs. For arcs, the report includes a calculated clearance interval. [Inputs and coverage](references/rules-engine.md#сверка-зазора-меди-до-края)
 
 `compare-copper-gap` measures nominal clearance between straight tracks on different nets on the same copper layer. Use explicit UUID pairs or `--all-pairs` to select pairs from the tracks listed in the context. The profile provides the minimum for the net class or class pair and operating mode. [Example and scope](references/rules-engine.md#сверка-зазора-между-дорожками)
 
@@ -236,7 +236,7 @@ The native runs validate the KiCad adapter for the documented scenarios. Client 
 
 1. Verify installation in target versions of Codex and Claude Code and record the tested versions.
 2. Build public KiCad examples with known defects and expected review results.
-3. Verify the ERC/DRC adapter and geometry reader in KiCad 8.0 and 9.0. Extend edge clearance checks to outlines that include arcs.
+3. Verify the ERC/DRC adapter and geometry reader in KiCad 8.0 and 9.0. Extend edge clearance checks to other copper objects.
 4. Prepare templates for a power budget, a constraint matrix, and an engineering review report.
 5. Obtain specialist SI/PI and EMC review, then refine the rules using measurements.
 6. Select and add a license before release under its terms. A license has yet to be selected.
