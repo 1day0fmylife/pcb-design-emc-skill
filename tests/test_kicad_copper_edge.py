@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from scripts.kicad_board import collect_edge_geometry
 from scripts.kicad_copper_edge import compare_copper_edge, segment_squared_distance
+from scripts.pcb_arcs import arc_chords, arc_crosses_circle, arc_crosses_segment, arc_from_points, arcs_cross
 from scripts.pcb_profile import ROOT, ProfileReview
 
 
@@ -22,6 +23,12 @@ TRACK_UUID = "12345678-1234-1234-1234-123456789abc"
 
 def loop(prefix, vertices):
     return [(f"{prefix}-{index}", (a, b)) for index, (a, b) in enumerate(zip(vertices, vertices[1:] + vertices[:1]))]
+
+
+def prepared_arc(start, mid, end):
+    curve = arc_from_points(start, mid, end)
+    chords, error = arc_chords(curve, 1000)
+    return {"curve": curve, "chords": chords, "error": error}
 
 
 class CopperEdgeComparisonTest(unittest.TestCase):
@@ -142,6 +149,45 @@ class CopperEdgeComparisonTest(unittest.TestCase):
                 self.assertEqual(result["outline_issues"], [
                     {"reason": "outline_intersection", "edge_uuids": ["first", "second"]},
                 ])
+
+    def test_closed_arc_outline_compares_clearance_with_approximation_bounds(self):
+        self.geometry["outline_segments"] = [("diameter", ((-1000, 0), (1000, 0)))]
+        arc = prepared_arc((-1000, 0), (0, -1000), (1000, 0))
+        self.geometry["outline_arcs"] = [("arc", arc)]
+        self.track["segment"] = ((0, -700), (0, -600))
+        self.criterion["limit"] = 0.18
+        result = self.result()
+        row, = result["checks"]
+        self.assertEqual((result["outline_arc_count"], row["status"], row["edge_uuid"]), (1, "PASS", "arc"))
+        self.assertLessEqual(row["pcb_value_bounds"]["min"], 0.2)
+        self.assertGreaterEqual(row["pcb_value_bounds"]["max"], 0.2)
+        self.criterion["limit"] = 0.2
+        self.assertEqual(self.result()["checks"][0]["reason"], "arc_distance_within_error_bound")
+        self.criterion["limit"] = 0.22
+        self.assertEqual(self.result()["overall_status"], "FAIL")
+        self.track["segment"] = ((0, 200), (0, 300))
+        self.assertEqual(self.result()["checks"][0]["reason"], "trace_centerline_outside_material")
+        self.track["segment"] = ((-50, -1000), (50, -1000))
+        self.assertEqual(self.result()["checks"][0]["pcb_value_bounds"]["max"], 0)
+        self.geometry["outline_segments"].clear()
+        self.assertEqual(self.result()["outline_issues"][0]["reason"], "outline_open_or_branched")
+
+    def test_exact_topology_distinguishes_tangency_overlap_and_joined_arcs(self):
+        arc = arc_from_points((-1000, 0), (0, -1000), (1000, 0))
+        complementary = arc_from_points((1000, 0), (0, 1000), (-1000, 0))
+        duplicate = arc_from_points((1000, 0), (0, -1000), (-1000, 0))
+        tangent = arc_from_points((-1000, -2000), (0, -1000), (1000, -2000))
+        self.assertFalse(arcs_cross(arc, complementary))
+        self.assertTrue(arcs_cross(arc, duplicate))
+        self.assertTrue(arcs_cross(arc, tangent))
+        self.assertTrue(arc_crosses_segment(arc, ((-500, -1000), (500, -1000))))
+        self.assertFalse(arc_crosses_segment(arc, ((-1000, -500), (-1000, 0))))
+        self.assertTrue(arc_crosses_circle(arc, (0, -1200), 200))
+        self.assertFalse(arc_crosses_circle(arc, (0, 1200), 200))
+        major = arc_from_points((1000, 0), (0, -1000), (0, 1000))
+        self.assertTrue(arc_crosses_segment(major, ((-1000, -100), (-1000, 100))))
+        self.assertFalse(arc_crosses_segment(major, ((500, 700), (800, 700))))
+        self.assertIsNone(arc_from_points((-1000, 0), (0, 0), (1000, 0)))
 
     def test_open_crossing_or_unsupported_outline_requires_review(self):
         self.geometry["outline_segments"].pop()

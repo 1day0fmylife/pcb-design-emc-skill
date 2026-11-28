@@ -1,4 +1,4 @@
-"""Зазор прямых дорожек до замкнутого линейного или круглого контура KiCad."""
+"""Зазор прямых дорожек до замкнутого контура KiCad с линиями, окружностями и дугами."""
 
 from collections import Counter
 from fractions import Fraction
@@ -8,10 +8,12 @@ from math import sqrt
 if __package__:
     from .kicad_board import board_evidence, trace_scope_blockers
     from .kicad_drc import enrich_item
+    from .pcb_arcs import arc_crosses_circle, arc_crosses_segment, arcs_cross
     from .pcb_segments import intersects, orientation, point_segment_squared_distance, segment_squared_distance
 else:
     from kicad_board import board_evidence, trace_scope_blockers
     from kicad_drc import enrich_item
+    from pcb_arcs import arc_crosses_circle, arc_crosses_segment, arcs_cross
     from pcb_segments import intersects, orientation, point_segment_squared_distance, segment_squared_distance
 
 
@@ -35,12 +37,14 @@ def outline_issues(geometry):
         return issues
     edges = geometry["outline_segments"]
     circles = geometry.get("outline_circles", ())
-    if (edges and len(edges) < 3) or not (edges or circles):
+    arcs = [(uuid, row["curve"]) for uuid, row in geometry.get("outline_arcs", ())]
+    if (edges and len(edges) < 3 and not arcs) or not (edges or circles or arcs):
         return [{"reason": "outline_missing_or_incomplete"}]
     for uuid, (a, b) in edges:
         if a == b:
             return [{"reason": "zero_length_outline_edge", "uuid": uuid}]
     endpoints = Counter(point for _, segment in edges for point in segment)
+    endpoints.update(point for _, arc in arcs for point in (arc.start, arc.end))
     if any(degree != 2 for degree in endpoints.values()):
         return [{"reason": "outline_open_or_branched"}]
 
@@ -67,6 +71,15 @@ def outline_issues(geometry):
             return [{"reason": "outline_intersection", "edge_uuids": [line_uuid, circle_uuid]}]
     for (first_uuid, (a, r1)), (second_uuid, (b, r2)) in combinations(circles, 2):
         if (r1 - r2) ** 2 <= point_distance_squared(a, b) <= (r1 + r2) ** 2:
+            return [{"reason": "outline_intersection", "edge_uuids": [first_uuid, second_uuid]}]
+    for (arc_uuid, arc), (line_uuid, segment) in product(arcs, edges):
+        if arc_crosses_segment(arc, segment):
+            return [{"reason": "outline_intersection", "edge_uuids": [arc_uuid, line_uuid]}]
+    for (arc_uuid, arc), (circle_uuid, (center, radius)) in product(arcs, circles):
+        if arc_crosses_circle(arc, center, radius):
+            return [{"reason": "outline_intersection", "edge_uuids": [arc_uuid, circle_uuid]}]
+    for (first_uuid, first), (second_uuid, second) in combinations(arcs, 2):
+        if arcs_cross(first, second):
             return [{"reason": "outline_intersection", "edge_uuids": [first_uuid, second_uuid]}]
     return []
 
@@ -108,6 +121,18 @@ def measure_outline(segment, segments, circles, threshold):
         yield distance, uuid, meets_threshold
 
 
+def measure_arc(segment, arc, threshold):
+    squared = min(segment_squared_distance(segment, chord) for chord in arc["chords"])
+    error = arc["error"]
+    if squared >= (threshold + error) ** 2:
+        status = "PASS"
+    elif threshold > error and squared < (threshold - error) ** 2:
+        status = "FAIL"
+    else:
+        status = "REVIEW_REQUIRED"
+    return sqrt(squared), error, status, squared <= error ** 2
+
+
 def compare_edge_trace(uuid, board, context, profile, criteria, issues):
     metadata = context["items"][uuid]
     object_id = metadata.get("object_id")
@@ -139,18 +164,35 @@ def compare_edge_trace(uuid, board, context, profile, criteria, issues):
     segment = track["segment"]
     segments = geometry["outline_segments"]
     circles = geometry.get("outline_circles", ())
+    arcs = geometry.get("outline_arcs", ())
     scale = geometry["units_per_mm"]
     radius = Fraction(track["width"], 2)
     criterion = criteria.get(object_id)
     threshold = radius
     if criterion is not None and criterion["status"] == "NOT_EVALUATED":
         threshold += Fraction(str(criterion["limit"])) * scale
-    distances = list(measure_outline(segment, segments, circles, threshold))
-    distance, edge_uuid, _ = min(distances)
-    outside = distance > 0 and not inside_outline(segment[0], segments, circles)
+    distances = [
+        (distance, uuid, 0, "PASS" if sufficient else "FAIL")
+        for distance, uuid, sufficient in measure_outline(segment, segments, circles, threshold)
+    ]
+    arc_side_unconfirmed = False
+    chords = []
+    for arc_uuid, arc in arcs:
+        measured, error, status, side_unconfirmed = measure_arc(segment, arc, threshold)
+        distances.append((measured, arc_uuid, error, status))
+        arc_side_unconfirmed |= side_unconfirmed
+        chords.extend((arc_uuid, chord) for chord in arc["chords"])
+    distance, edge_uuid, _, _ = min(distances)
+    outside = (distance > 0 and not arc_side_unconfirmed
+               and not inside_outline(segment[0], [*segments, *chords], circles))
     gap = max(0, (distance - radius) / scale) if not outside else None
     scope.update(layer=layer, net=native.get("net"), edge_uuid=edge_uuid, pcb_value=gap,
                  unit="mm", centerline_distance_mm=distance / scale, width_mm=track["width"] / scale)
+    if arcs and not outside:
+        lower = min(measured - error for measured, _, error, _ in distances)
+        upper = min(measured + error for measured, _, error, _ in distances)
+        scope["pcb_value_bounds"] = {"min": max(0, (lower - radius) / scale),
+                                     "max": max(0, (upper - radius) / scale)}
     circle = dict(circles).get(edge_uuid)
     if circle is not None:
         (x, y), edge_radius = circle
@@ -164,7 +206,12 @@ def compare_edge_trace(uuid, board, context, profile, criteria, issues):
                         "missing_data": criterion["missing_data"]}
     if outside:
         return scope | {"status": "FAIL", "reason": "trace_centerline_outside_material"}
-    return scope | {"status": "PASS" if all(meets_threshold for _, _, meets_threshold in distances) else "FAIL"}
+    statuses = {status for _, _, _, status in distances}
+    if "FAIL" in statuses:
+        return scope | {"status": "FAIL"}
+    if "REVIEW_REQUIRED" in statuses or arc_side_unconfirmed:
+        return scope | {"status": "REVIEW_REQUIRED", "reason": "arc_distance_within_error_bound"}
+    return scope | {"status": "PASS"}
 
 
 def compare_copper_edge(profile, board, context, plan):
@@ -178,12 +225,13 @@ def compare_copper_edge(profile, board, context, plan):
         if row["rule_id"] == RULE_ID and row["metric"] == "copper_to_edge" and row["mode"] == mode
     }
     issues, checks = [], []
-    edge_count, circle_count = 0, 0
+    edge_count, circle_count, arc_count = 0, 0, 0
     if board is not None:
         geometry = board["edge_geometry"]
         issues = outline_issues(geometry)
         edge_count = len(geometry["outline_segments"])
         circle_count = len(geometry.get("outline_circles", ()))
+        arc_count = len(geometry.get("outline_arcs", ()))
         checks = [compare_edge_trace(uuid, board, context, profile, criteria, issues) for uuid in uuids]
     if blockers:
         checks = [
@@ -200,6 +248,7 @@ def compare_copper_edge(profile, board, context, plan):
         "report_type": "kicad_copper_edge_comparison", "rule_id": RULE_ID,
         "profile_id": profile["profile_id"], "design_revision": revision, "mode": mode,
         "overall_status": status, "scope_uuids": uuids, "board": board_evidence(board, context),
-        "outline_segment_count": edge_count, "outline_circle_count": circle_count, "outline_issues": issues,
+        "outline_segment_count": edge_count, "outline_circle_count": circle_count,
+        "outline_arc_count": arc_count, "outline_issues": issues,
         "blockers": blockers, "status_counts": dict(counts), "checks": checks,
     }
