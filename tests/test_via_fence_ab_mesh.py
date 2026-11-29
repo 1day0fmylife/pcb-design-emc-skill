@@ -1,5 +1,5 @@
 from collections import Counter, defaultdict
-from itertools import combinations
+from itertools import combinations, product
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,50 +19,72 @@ def read_section(lines, name):
 class ViaFenceMeshTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("gmsh"), "Gmsh is required to verify shared mesh faces")
     def test_conductor_faces_are_on_substrate_boundary(self):
-        for variant, barrel_count in (("baseline", 6), ("candidate", 63)):
-            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as directory:
+        variants = (("baseline", 6), ("candidate", 63))
+        for (variant, barrel_count), with_air in product(variants, (False, True)):
+            with self.subTest(variant=variant, with_air=with_air), tempfile.TemporaryDirectory() as directory:
                 geo = Path(directory) / f"{variant}.geo"
                 mesh = geo.with_suffix(".msh")
+                command = [sys.executable, str(GENERATOR), "--geo", variant]
+                if with_air:
+                    command.extend(["--air-height-mm", "2"])
                 with geo.open("w", encoding="utf-8") as output:
-                    subprocess.run([sys.executable, str(GENERATOR), "--geo", variant],
-                                   stdout=output, check=True, timeout=15)
+                    subprocess.run(command, stdout=output, check=True, timeout=15)
                 result = subprocess.run(
                     ["gmsh", str(geo), "-3", "-format", "msh2", "-o", str(mesh), "-nopopup"],
                     capture_output=True, text=True, timeout=120,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assert_shared_faces(mesh, barrel_count)
+                self.assert_shared_faces(mesh, barrel_count, with_air)
 
-    def assert_shared_faces(self, mesh, barrel_count):
+    def assert_shared_faces(self, mesh, barrel_count, with_air=False):
         lines = mesh.read_text(encoding="utf-8").splitlines()
         physical_names = {}
         for record in read_section(lines, "PhysicalNames"):
             dimension, tag, name = record.split(maxsplit=2)
             physical_names[int(dimension), int(tag)] = name.strip('"')
 
-        boundary_faces = Counter()
+        volume_faces = defaultdict(Counter)
         conductor_faces = Counter()
         surface_entities = defaultdict(set)
-        volume_entities = set()
+        volume_entities = defaultdict(set)
         for record in read_section(lines, "Elements"):
             _, kind, tag_count, *fields = map(int, record.split())
             physical_tag, entity = fields[:2]
             nodes = tuple(sorted(fields[tag_count:]))
             if kind == 4:
-                self.assertEqual(physical_names[3, physical_tag], "substrate")
-                volume_entities.add(entity)
-                boundary_faces.update(combinations(nodes, 3))
+                name = physical_names[3, physical_tag]
+                volume_entities[name].add(entity)
+                volume_faces[name].update(combinations(nodes, 3))
             elif kind == 2:
                 name = physical_names[2, physical_tag]
-                conductor_faces[nodes] += 1
+                conductor_faces[name, nodes] += 1
                 surface_entities[name].add(entity)
 
         expected = dict.fromkeys(
             ("driven", "victim", "negative_ground", "center_ground", "positive_ground", "lower_ground"), 1,
         )
         expected["via_barrels"] = barrel_count
-        self.assertEqual(len(volume_entities), 1)
+        expected_volumes = {"substrate": 1}
+        if with_air:
+            expected_volumes["air"] = barrel_count + 1
+            expected.update(port_near=2, port_far=2, via_openings=barrel_count)
+        self.assertEqual({name: len(tags) for name, tags in volume_entities.items()}, expected_volumes)
         self.assertEqual({name: len(tags) for name, tags in surface_entities.items()}, expected)
-        self.assertTrue(all(count == 1 for count in conductor_faces.values()), "Duplicate conductor triangles")
-        unmatched = sum(boundary_faces[face] != 1 for face in conductor_faces)
-        self.assertEqual(unmatched, 0, "Conductor triangles must be exterior faces of the dielectric mesh")
+        faces = Counter()
+        port_materials = defaultdict(set)
+        for (name, nodes), count in conductor_faces.items():
+            faces[nodes] += count
+            substrate = volume_faces["substrate"][nodes]
+            air = volume_faces["air"][nodes]
+            if name in ("port_near", "port_far"):
+                self.assertIn((substrate, air), ((1, 0), (0, 1)))
+                port_materials[name].add((substrate, air))
+            elif name == "via_openings":
+                self.assertEqual((substrate, air), (0, 1))
+            else:
+                expected_air = int(with_air and name != "lower_ground")
+                self.assertEqual((substrate, air), (1, expected_air), name)
+        if with_air:
+            for port in ("port_near", "port_far"):
+                self.assertEqual(port_materials[port], {(1, 0), (0, 1)})
+        self.assertTrue(all(count == 1 for count in faces.values()), "Duplicate physical surface triangles")
