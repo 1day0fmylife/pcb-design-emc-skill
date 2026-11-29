@@ -1,4 +1,4 @@
-"""Экспорт учебной постановки via fence A/B в JSON через stdout."""
+"""Экспорт учебной постановки via fence A/B в JSON или Gmsh через stdout."""
 
 import argparse
 import json
@@ -57,42 +57,76 @@ def gmsh_geometry(model, variant):
     height = zmax - zmin
     radius = model["via_model"]["drill_diameter"] / 2
     centers = model["variants"][variant]["via_centers_xy"]
-    lines = ['SetFactory("OpenCASCADE");', "// Coordinates in mm. Geometry only.",
-             "substrate = newv;",
-             f"Box(substrate) = {{{xmin}, {ymin}, {zmin}, {xmax-xmin}, {ymax-ymin}, {height}}};",
-             "drills[] = {};", "barrels[] = {};"]
+    sheets = (model["reference_plane"], *model["upper_strips"])
+    lines = [
+        'SetFactory("OpenCASCADE");',
+        "// Coordinates in mm. Geometry only.",
+        "substrate = newv;",
+        f"Box(substrate) = {{{xmin}, {ymin}, {zmin}, {xmax-xmin}, {ymax-ymin}, {height}}};",
+        "drills[] = {};",
+        "sheets[] = {};",
+    ]
     for x, y in centers:
         lines.extend([
             "drill = newv;",
             f"Cylinder(drill) = {{{x}, {y}, {zmin}, 0, 0, {height}, {radius}}};",
             "drills[] += {drill};",
-            "rim = newl;",
-            f"Circle(rim) = {{{x}, {y}, {zmin}, {radius}, 0, 2*Pi}};",
-            f"barrel[] = Extrude {{0, 0, {height}}} {{ Curve{{rim}}; }};",
-            "barrels[] += {barrel[1]};",
         ])
-    lines.extend([
-        "dielectric[] = BooleanDifference{ Volume{substrate}; Delete; }{ Volume{drills[]}; Delete; };",
-        'Physical Volume("substrate") = {dielectric[]};',
-        'Physical Surface("via_barrels") = {barrels[]};',
-    ])
-    for sheet in (model["reference_plane"], *model["upper_strips"]):
+    lines.append("dielectric[] = BooleanDifference{ Volume{substrate}; Delete; }{ Volume{drills[]}; Delete; };")
+    # The lower plane and barrel walls already exist on the drilled solid.
+    # Imprint the top strips onto the solid; clipped hole openings stay on its boundary.
+    for sheet in model["upper_strips"]:
         x1, x2 = sheet["x"]
         y1, y2 = sheet["y"]
         z = sheet["z"]
-        drill_centers = [(x, y) for x, y in centers
-                         if x1 <= x - radius and x + radius <= x2 and y1 <= y - radius and y + radius <= y2]
-        lines.extend(["sheet = news;", f"Rectangle(sheet) = {{{x1}, {y1}, {z}, {x2-x1:.12g}, {y2-y1:.12g}}};"])
-        if drill_centers:
-            lines.append("disks[] = {};")
-            for x, y in drill_centers:
-                lines.extend(["disk = news;", f"Disk(disk) = {{{x}, {y}, {z}, {radius}, {radius}}};",
-                              "disks[] += {disk};"])
-            lines.append("metal[] = BooleanDifference{ Surface{sheet}; Delete; }{ Surface{disks[]}; Delete; };")
-            surfaces = "metal[]"
-        else:
-            surfaces = "sheet"
-        lines.append(f'Physical Surface("{sheet["id"]}") = {{{surfaces}}};')
+        lines.extend([
+            "sheet = news;",
+            f"Rectangle(sheet) = {{{x1}, {y1}, {z}, {x2-x1:.12g}, {y2-y1:.12g}}};",
+            "disks[] = {};",
+        ])
+        for x, y in centers:
+            if x1 <= x - radius and x + radius <= x2 and y1 <= y - radius and y + radius <= y2:
+                lines.extend([
+                    "disk = news;",
+                    f"Disk(disk) = {{{x}, {y}, {z}, {radius}, {radius}}};",
+                    "disks[] += {disk};",
+                ])
+        lines.extend([
+            "If (#disks[] > 0)",
+            "  metal[] = BooleanDifference{ Surface{sheet}; Delete; }{ Surface{disks[]}; Delete; };",
+            "  sheets[] += {metal[]};",
+            "Else",
+            "  sheets[] += {sheet};",
+            "EndIf",
+        ])
+    lines.extend([
+        "fragments[] = BooleanFragments{ Volume{dielectric[]}; Delete; }{ Surface{sheets[]}; Delete; };",
+        "volumes[] = Volume{:};",
+        'Physical Volume("substrate") = {volumes[]};',
+    ])
+
+    # OCC bounding boxes include numerical padding. This margin is for entity lookup in mm.
+    margin = 1e-5
+    for sheet in sheets:
+        x1, x2 = sheet["x"]
+        y1, y2 = sheet["y"]
+        z = sheet["z"]
+        bounds = (x1 - margin, y1 - margin, z - margin, x2 + margin, y2 + margin, z + margin)
+        box = ", ".join(f"{value:.12g}" for value in bounds)
+        lines.extend([
+            f"metal[] = Surface In BoundingBox {{{box}}};",
+            f'Physical Surface("{sheet["id"]}") = {{metal[]}};',
+        ])
+    lines.append("barrels[] = {};")
+    for x, y in centers:
+        reach = radius + margin
+        bounds = (x - reach, y - reach, zmin - margin, x + reach, y + reach, zmax + margin)
+        box = ", ".join(f"{value:.12g}" for value in bounds)
+        lines.extend([
+            f"walls[] = Surface In BoundingBox {{{box}}};",
+            "barrels[] += {walls[]};",
+        ])
+    lines.append('Physical Surface("via_barrels") = {barrels[]};')
     return "\n".join(lines)
 
 

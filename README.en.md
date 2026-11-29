@@ -197,7 +197,7 @@ The DRC importer maps geometry findings to candidate rules. The board inventory 
 
 `compare-s4p` compares `S11`, `S21`, `S31`, and `S41` between two four-port Touchstone exports on the same frequency grid. [Format and input setup](references/interfaces.md#сравнение-четырёхпортовых-s-параметров)
 
-[The via fence A/B study](examples/via-fence-ab.md) defines geometry and ports with JSON and Gmsh export for comparing the effect of interior via rows. Gmsh generated both meshes. The conductor and dielectric boundaries still need matching mesh faces before field simulation.
+[The via fence A/B study](examples/via-fence-ab.md) defines geometry and ports with JSON and Gmsh export for comparing the effect of interior via rows. Both Gmsh meshes have shared conductor and dielectric faces. Field simulation still requires an air domain, ports, and a mesh quality check.
 
 The official KiCad QA board was used to verify DRC export with `kicad-cli` 10.0.8. The importer found two track-width maximum violations and preserved them across different exit-code settings. [Reproducible KiCad run](examples/kicad-multinetclasses/README.md)
 
