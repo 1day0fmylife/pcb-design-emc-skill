@@ -1,5 +1,6 @@
 from collections import Counter, defaultdict
 from itertools import combinations, product
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -37,6 +38,8 @@ class ViaFenceMeshTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assert_shared_faces(mesh, barrel_count, mode != "dry", mode == "lumped")
+                if mode == "lumped":
+                    self.assert_palace_excitations(mesh)
 
     def assert_shared_faces(self, mesh, barrel_count, with_air=False, lumped=False):
         lines = mesh.read_text(encoding="utf-8").splitlines()
@@ -118,3 +121,25 @@ class ViaFenceMeshTest(unittest.TestCase):
             end = "port_near" if port in ("port_1", "port_3") else "port_far"
             self.assertTrue(surface_edges[port] & surface_edges[end], port)
         self.assertTrue(all(count == 1 for count in faces.values()), "Duplicate physical surface triangles")
+
+    def assert_palace_excitations(self, mesh):
+        groups = {}
+        for record in read_section(mesh.read_text(encoding="utf-8").splitlines(), "PhysicalNames"):
+            dimension, tag, name = record.split(maxsplit=2)
+            if dimension == "2":
+                groups[name.strip('"')] = int(tag)
+
+        for excitation in range(1, 5):
+            config = json.loads(subprocess.check_output(
+                [sys.executable, str(GENERATOR.with_name("via_fence_palace.py")), str(mesh),
+                 "--excite", str(excitation), "--output-dir", str(mesh.parent / f"result-{excitation}")],
+                timeout=15,
+            ))
+            boundaries = config["Boundaries"]
+            ports = boundaries["LumpedPort"]
+            self.assertEqual([port["Index"] for port in ports if port["Excitation"]], [excitation])
+            self.assertEqual([port["Attributes"] for port in ports],
+                             [[groups[f"port_{n}"]] for n in range(1, 5)])
+            assigned = boundaries["PEC"]["Attributes"] + boundaries["Absorbing"]["Attributes"]
+            assigned += [tag for port in ports for tag in port["Attributes"]]
+            self.assertCountEqual(assigned, groups.values())
