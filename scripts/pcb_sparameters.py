@@ -1,8 +1,9 @@
-"""Сравнение модулей S-параметров двух четырёхпортовых вариантов."""
+"""Сравнение S-параметров двух четырёхпортовых вариантов."""
 
+from cmath import rect
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
-from math import hypot, isfinite, log10
+from math import hypot, isfinite, log10, radians
 
 
 FREQUENCY_EXPONENTS = {"HZ": 0, "KHZ": 3, "MHZ": 6, "GHZ": 9}
@@ -34,12 +35,23 @@ def magnitude_db(first, second, representation):
     return 20 * log10(magnitude) if magnitude else None
 
 
+def complex_parameter(first, second, representation):
+    if representation == "RI":
+        return complex(first, second)
+    try:
+        magnitude = 10 ** (first / 20) if representation == "DB" else first
+        return rect(magnitude, radians(second % 360))
+    except OverflowError:
+        return None
+
+
 def read_s4p(path):
     if path.suffix.lower() != ".s4p":
         raise ValueError(f"{path} — требуется четырёхпортовый файл .s4p")
     content = path.read_bytes()
     settings = None
     samples = {}
+    complex_samples = {}
     row_index = 0
     for number, line in enumerate(content.decode("utf-8-sig").splitlines(), 1):
         line = line.partition("!")[0].strip()
@@ -68,16 +80,19 @@ def read_s4p(path):
                 if samples and frequency <= next(reversed(samples)):
                     raise ValueError("Частоты должны строго возрастать")
                 samples[frequency] = {}
+                complex_samples[frequency] = {}
             values = list(map(float, tokens))
             row_db = [magnitude_db(a, b, settings[1]) for a, b in zip(values[::2], values[1::2])]
-            samples[frequency][PARAMETERS[row_index]] = row_db[0]
+            parameter = PARAMETERS[row_index]
+            samples[frequency][parameter] = row_db[0]
+            complex_samples[frequency][parameter] = complex_parameter(*values[:2], settings[1])
             row_index = (row_index + 1) % 4
         except ValueError as error:
             raise ValueError(f"{path}:{number} — {error}") from error
     if not samples or row_index:
         raise ValueError(f"{path} — отсутствуют полные частотные точки")
     return {"source": str(path), "sha256": sha256(content).hexdigest(), "reference_ohm": settings[2],
-            "samples": samples}
+            "samples": samples, "complex_samples": complex_samples}
 
 
 def compare_s4p(baseline, candidate, band, revision):
@@ -105,11 +120,21 @@ def compare_s4p(baseline, candidate, band, revision):
     for frequency in grids[0]:
         first, second = baseline["samples"][frequency], candidate["samples"][frequency]
         delta = {}
+        complex_delta = {}
+        first_complex = baseline.get("complex_samples", {}).get(frequency, {})
+        second_complex = candidate.get("complex_samples", {}).get(frequency, {})
         for key in PARAMETERS:
             change = second[key] - first[key] if first[key] is not None and second[key] is not None else None
             delta[key] = change if change is not None and isfinite(change) else None
+            a, b = first_complex.get(key), second_complex.get(key)
+            try:
+                difference = abs(b - a) if a is not None and b is not None else None
+            except OverflowError:
+                difference = None
+            complex_delta[key] = difference if difference is not None and isfinite(difference) else None
         report["samples"].append({"frequency_hz": str(frequency), "baseline_db": first,
-                                  "candidate_db": second, "change_db": delta})
+                                  "candidate_db": second, "change_db": delta,
+                                  "complex_change_abs": complex_delta})
     if not (revision or "").strip():
         report["issues"].append({"reason": "design_revision_missing"})
     else:
