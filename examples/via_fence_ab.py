@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from math import isfinite
 
 
 def study():
@@ -49,8 +50,8 @@ def study():
     }
 
 
-def gmsh_geometry(model, variant):
-    """Сгенерировать поверхности PEC и объём диэлектрика в миллиметрах."""
+def gmsh_geometry(model, variant, air_height=None):
+    """Сгенерировать геометрию проводников, диэлектрика и опционального воздуха в миллиметрах."""
     dielectric = model["dielectric"]
     xmin, ymin, zmin = dielectric["min_xyz"]
     xmax, ymax, zmax = dielectric["max_xyz"]
@@ -72,7 +73,10 @@ def gmsh_geometry(model, variant):
             f"Cylinder(drill) = {{{x}, {y}, {zmin}, 0, 0, {height}, {radius}}};",
             "drills[] += {drill};",
         ])
-    lines.append("dielectric[] = BooleanDifference{ Volume{substrate}; Delete; }{ Volume{drills[]}; Delete; };")
+    drill_delete = "Delete;" if air_height is None else ""
+    lines.append(
+        f"dielectric[] = BooleanDifference{{ Volume{{substrate}}; Delete; }}{{ Volume{{drills[]}}; {drill_delete} }};"
+    )
     # The lower plane and barrel walls already exist on the drilled solid.
     # Imprint the top strips onto the solid; clipped hole openings stay on its boundary.
     for sheet in model["upper_strips"]:
@@ -99,40 +103,85 @@ def gmsh_geometry(model, variant):
             "  sheets[] += {sheet};",
             "EndIf",
         ])
-    lines.extend([
-        "fragments[] = BooleanFragments{ Volume{dielectric[]}; Delete; }{ Surface{sheets[]}; Delete; };",
-        "volumes[] = Volume{:};",
-        'Physical Volume("substrate") = {volumes[]};',
-    ])
-
     # OCC bounding boxes include numerical padding. This margin is for entity lookup in mm.
     margin = 1e-5
+    volumes = "dielectric[]"
+    if air_height is not None:
+        lines.extend([
+            "upper_air = newv;",
+            f"Box(upper_air) = {{{xmin}, {ymin}, {zmax}, {xmax-xmin}, {ymax-ymin}, {air_height}}};",
+        ])
+        volumes += ", drills[], upper_air"
+    lines.extend([
+        f"fragments[] = BooleanFragments{{ Volume{{{volumes}}}; Delete; }}{{ Surface{{sheets[]}}; Delete; }};",
+        "substrate_parts[] = Volume{:};",
+    ])
+    if air_height is not None:
+        top = zmax + air_height
+        lines.extend([
+            entity_query("air_parts", "Volume", (xmin, ymin, zmax, xmax, ymax, top), margin),
+            "lower_openings[] = {};",
+            "upper_openings[] = {};",
+        ])
+        for x, y in centers:
+            left, right = x - radius, x + radius
+            bottom, top_y = y - radius, y + radius
+            bore = (left, bottom, zmin, right, top_y, zmax)
+            lines.extend([
+                entity_query("bore", "Volume", bore, margin),
+                "air_parts[] += {bore[]};",
+                entity_query("opening", "Surface", (left, bottom, zmin, right, top_y, zmin), margin),
+                "lower_openings[] += {opening[]};",
+                entity_query("opening", "Surface", (left, bottom, zmax, right, top_y, zmax), margin),
+                "upper_openings[] += {opening[]};",
+            ])
+        lines.extend([
+            "substrate_parts[] -= {air_parts[]};",
+            'Physical Volume("air") = {air_parts[]};',
+            'Physical Surface("via_openings") = {lower_openings[]};',
+        ])
+        for name, x in (("port_near", xmin), ("port_far", xmax)):
+            lines.extend([
+                entity_query("port", "Surface", (x, ymin, zmin, x, ymax, top), margin),
+                f'Physical Surface("{name}") = {{port[]}};',
+            ])
+    lines.append('Physical Volume("substrate") = {substrate_parts[]};')
     for sheet in sheets:
         x1, x2 = sheet["x"]
         y1, y2 = sheet["y"]
         z = sheet["z"]
-        bounds = (x1 - margin, y1 - margin, z - margin, x2 + margin, y2 + margin, z + margin)
-        box = ", ".join(f"{value:.12g}" for value in bounds)
-        lines.extend([
-            f"metal[] = Surface In BoundingBox {{{box}}};",
-            f'Physical Surface("{sheet["id"]}") = {{metal[]}};',
-        ])
+        lines.append(entity_query("metal", "Surface", (x1, y1, z, x2, y2, z), margin))
+        if air_height is not None:
+            openings = "lower_openings" if z == zmin else "upper_openings"
+            lines.append(f"metal[] -= {{{openings}[]}};")
+        lines.append(f'Physical Surface("{sheet["id"]}") = {{metal[]}};')
     lines.append("barrels[] = {};")
     for x, y in centers:
-        reach = radius + margin
-        bounds = (x - reach, y - reach, zmin - margin, x + reach, y + reach, zmax + margin)
-        box = ", ".join(f"{value:.12g}" for value in bounds)
         lines.extend([
-            f"walls[] = Surface In BoundingBox {{{box}}};",
+            entity_query("walls", "Surface", (x - radius, y - radius, zmin, x + radius, y + radius, zmax), margin),
             "barrels[] += {walls[]};",
         ])
+    if air_height is not None:
+        lines.append("barrels[] -= {lower_openings[], upper_openings[]};")
     lines.append('Physical Surface("via_barrels") = {barrels[]};')
     return "\n".join(lines)
+
+
+def entity_query(name, kind, bounds, margin):
+    expanded = tuple(value - margin for value in bounds[:3]) + tuple(value + margin for value in bounds[3:])
+    box = ", ".join(f"{value:.12g}" for value in expanded)
+    return f"{name}[] = {kind} In BoundingBox {{{box}}};"
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--geo", choices=("baseline", "candidate"), help="Экспорт геометрии Gmsh выбранного варианта")
+    parser.add_argument("--air-height-mm", type=float, help="Высота области воздуха над платой для экспорта Gmsh")
     args = parser.parse_args()
+    if args.air_height_mm is not None:
+        if not args.geo:
+            parser.error("--air-height-mm требует --geo")
+        if not isfinite(args.air_height_mm) or args.air_height_mm <= 0:
+            parser.error("--air-height-mm должен быть положительным конечным числом")
     model = study()
-    print(gmsh_geometry(model, args.geo) if args.geo else json.dumps(model, indent=2, allow_nan=False))
+    print(gmsh_geometry(model, args.geo, args.air_height_mm) if args.geo else json.dumps(model, indent=2, allow_nan=False))
