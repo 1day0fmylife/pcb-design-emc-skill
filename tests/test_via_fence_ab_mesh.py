@@ -70,10 +70,13 @@ class ViaFenceMeshTest(unittest.TestCase):
             expected.update(port_near=2, port_far=2, via_openings=barrel_count)
         self.assertEqual({name: len(tags) for name, tags in volume_entities.items()}, expected_volumes)
         self.assertEqual({name: len(tags) for name, tags in surface_entities.items()}, expected)
+        surface_edges = defaultdict(set)
         faces = Counter()
         port_materials = defaultdict(set)
         for (name, nodes), count in conductor_faces.items():
             faces[nodes] += count
+            if with_air:
+                surface_edges[name].update(combinations(nodes, 2))
             substrate = volume_faces["substrate"][nodes]
             air = volume_faces["air"][nodes]
             if name in ("port_near", "port_far"):
@@ -87,4 +90,12 @@ class ViaFenceMeshTest(unittest.TestCase):
         if with_air:
             for port in ("port_near", "port_far"):
                 self.assertEqual(port_materials[port], {(1, 0), (0, 1)})
+                contacts = []
+                for conductor in ("driven", "victim", "lower_ground", "center_ground",
+                                  "negative_ground", "positive_ground"):
+                    shared = surface_edges[port] & surface_edges[conductor]
+                    self.assertTrue(shared, (port, conductor))
+                    contacts.append({node for edge in shared for node in edge})
+                for first, second in combinations(contacts, 2):
+                    self.assertTrue(first.isdisjoint(second), port)
         self.assertTrue(all(count == 1 for count in faces.values()), "Duplicate physical surface triangles")
