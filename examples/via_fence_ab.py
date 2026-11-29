@@ -50,7 +50,7 @@ def study():
     }
 
 
-def gmsh_geometry(model, variant, air_height=None):
+def gmsh_geometry(model, variant, air_height=None, lumped_ports=False):
     """Сгенерировать геометрию проводников, диэлектрика и опционального воздуха в миллиметрах."""
     dielectric = model["dielectric"]
     xmin, ymin, zmin = dielectric["min_xyz"]
@@ -103,6 +103,19 @@ def gmsh_geometry(model, variant, air_height=None):
             "  sheets[] += {sheet};",
             "EndIf",
         ])
+    patches = []
+    if lumped_ports:
+        strips = {strip["id"]: strip for strip in model["upper_strips"]}
+        for port in model["ports"]:
+            x = port["x"]
+            y1, y2 = strips[port["strip"]]["y"]
+            patches.append((f'port_{port["number"]}', (x, y1, zmin, x, y2, zmax)))
+            lines.extend([
+                "patch = news;",
+                f"Rectangle(patch) = {{{x}, {y1}, {zmin}, {height}, {y2-y1:.12g}}};",
+                f"Rotate {{{{0, 1, 0}}, {{{x}, {y1}, {zmin}}}, -Pi/2}} {{ Surface{{patch}}; }}",
+                "sheets[] += {patch};",
+            ])
     # OCC bounding boxes include numerical padding. This margin is for entity lookup in mm.
     margin = 1e-5
     volumes = "dielectric[]"
@@ -140,11 +153,21 @@ def gmsh_geometry(model, variant, air_height=None):
             'Physical Volume("air") = {air_parts[]};',
             'Physical Surface("via_openings") = {lower_openings[]};',
         ])
+        if patches:
+            lines.append("port_patches[] = {};")
+            for name, bounds in patches:
+                lines.extend([
+                    entity_query("patch_faces", "Surface", bounds, margin),
+                    f'Physical Surface("{name}") = {{patch_faces[]}};',
+                    "port_patches[] += {patch_faces[]};",
+                ])
         for name, x in (("port_near", xmin), ("port_far", xmax)):
             lines.extend([
                 entity_query("port", "Surface", (x, ymin, zmin, x, ymax, top), margin),
-                f'Physical Surface("{name}") = {{port[]}};',
             ])
+            if patches:
+                lines.append("port[] -= {port_patches[]};")
+            lines.append(f'Physical Surface("{name}") = {{port[]}};')
     lines.append('Physical Volume("substrate") = {substrate_parts[]};')
     for sheet in sheets:
         x1, x2 = sheet["x"]
@@ -177,11 +200,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--geo", choices=("baseline", "candidate"), help="Экспорт геометрии Gmsh выбранного варианта")
     parser.add_argument("--air-height-mm", type=float, help="Высота области воздуха над платой для экспорта Gmsh")
+    parser.add_argument("--lumped-ports", action="store_true", help="Четыре площадки между трассами и нижней плоскостью")
     args = parser.parse_args()
+    if args.lumped_ports and args.air_height_mm is None:
+        parser.error("--lumped-ports требует --air-height-mm")
     if args.air_height_mm is not None:
         if not args.geo:
             parser.error("--air-height-mm требует --geo")
         if not isfinite(args.air_height_mm) or args.air_height_mm <= 0:
             parser.error("--air-height-mm должен быть положительным конечным числом")
     model = study()
-    print(gmsh_geometry(model, args.geo, args.air_height_mm) if args.geo else json.dumps(model, indent=2, allow_nan=False))
+    if args.geo:
+        print(gmsh_geometry(model, args.geo, args.air_height_mm, args.lumped_ports))
+    else:
+        print(json.dumps(model, indent=2, allow_nan=False))

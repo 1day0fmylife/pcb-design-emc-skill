@@ -20,13 +20,15 @@ class ViaFenceMeshTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("gmsh"), "Gmsh is required to verify shared mesh faces")
     def test_conductor_faces_are_on_substrate_boundary(self):
         variants = (("baseline", 6), ("candidate", 63))
-        for (variant, barrel_count), with_air in product(variants, (False, True)):
-            with self.subTest(variant=variant, with_air=with_air), tempfile.TemporaryDirectory() as directory:
+        for (variant, barrel_count), mode in product(variants, ("dry", "air", "lumped")):
+            with self.subTest(variant=variant, mode=mode), tempfile.TemporaryDirectory() as directory:
                 geo = Path(directory) / f"{variant}.geo"
                 mesh = geo.with_suffix(".msh")
                 command = [sys.executable, str(GENERATOR), "--geo", variant]
-                if with_air:
+                if mode != "dry":
                     command.extend(["--air-height-mm", "2"])
+                if mode == "lumped":
+                    command.append("--lumped-ports")
                 with geo.open("w", encoding="utf-8") as output:
                     subprocess.run(command, stdout=output, check=True, timeout=15)
                 result = subprocess.run(
@@ -34,9 +36,9 @@ class ViaFenceMeshTest(unittest.TestCase):
                     capture_output=True, text=True, timeout=120,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assert_shared_faces(mesh, barrel_count, with_air)
+                self.assert_shared_faces(mesh, barrel_count, mode != "dry", mode == "lumped")
 
-    def assert_shared_faces(self, mesh, barrel_count, with_air=False):
+    def assert_shared_faces(self, mesh, barrel_count, with_air=False, lumped=False):
         lines = mesh.read_text(encoding="utf-8").splitlines()
         physical_names = {}
         for record in read_section(lines, "PhysicalNames"):
@@ -68,6 +70,9 @@ class ViaFenceMeshTest(unittest.TestCase):
         if with_air:
             expected_volumes["air"] = barrel_count + 1
             expected.update(port_near=2, port_far=2, via_openings=barrel_count)
+        terminals = {"port_1": "driven", "port_2": "driven", "port_3": "victim", "port_4": "victim"} if lumped else {}
+        if lumped:
+            expected.update(dict.fromkeys(terminals, 1), port_near=4, port_far=4)
         self.assertEqual({name: len(tags) for name, tags in volume_entities.items()}, expected_volumes)
         self.assertEqual({name: len(tags) for name, tags in surface_entities.items()}, expected)
         surface_edges = defaultdict(set)
@@ -82,6 +87,8 @@ class ViaFenceMeshTest(unittest.TestCase):
             if name in ("port_near", "port_far"):
                 self.assertIn((substrate, air), ((1, 0), (0, 1)))
                 port_materials[name].add((substrate, air))
+            elif name in terminals:
+                self.assertEqual((substrate, air), (1, 0))
             elif name == "via_openings":
                 self.assertEqual((substrate, air), (0, 1))
             else:
@@ -98,4 +105,11 @@ class ViaFenceMeshTest(unittest.TestCase):
                     contacts.append({node for edge in shared for node in edge})
                 for first, second in combinations(contacts, 2):
                     self.assertTrue(first.isdisjoint(second), port)
+        for port, signal in terminals.items():
+            contacts = {name for name in ("driven", "victim", "lower_ground", "center_ground",
+                                          "negative_ground", "positive_ground", "via_barrels")
+                        if surface_edges[port] & surface_edges[name]}
+            self.assertEqual(contacts, {signal, "lower_ground"}, port)
+            end = "port_near" if port in ("port_1", "port_3") else "port_far"
+            self.assertTrue(surface_edges[port] & surface_edges[end], port)
         self.assertTrue(all(count == 1 for count in faces.values()), "Duplicate physical surface triangles")
