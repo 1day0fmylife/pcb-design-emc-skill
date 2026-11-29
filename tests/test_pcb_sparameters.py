@@ -39,6 +39,20 @@ class SParameterComparisonTest(unittest.TestCase):
         self.assertEqual(len(result["samples"]), 2)
         self.assertEqual(result["samples"][0]["change_db"], {"S11": 0, "S21": 0, "S31": -20, "S41": None})
         self.assertEqual(result["samples"][0]["candidate_db"]["S41"], -60)
+        difference = result["samples"][0]["complex_change_abs"]
+        self.assertAlmostEqual(difference["S11"], 0)
+        self.assertAlmostEqual(difference["S21"], 2 ** 0.5)
+        self.assertAlmostEqual(difference["S31"], (0.1 ** 2 + 0.01 ** 2) ** 0.5)
+        self.assertAlmostEqual(difference["S41"], 0.001)
+
+    def test_db_phase_wrap_and_unrepresentable_complex_value(self):
+        candidate = fixture(self.candidate, "# GHz S DB R 50", ["1", "2"],
+                            ("-20 -270", "0 360", "1e9 0", "-60 0"))
+        result = compare_s4p(read_s4p(self.baseline), read_s4p(candidate), ["1e9", "2e9"], "fixture")
+        difference = result["samples"][0]["complex_change_abs"]
+        self.assertAlmostEqual(difference["S11"], 0)
+        self.assertAlmostEqual(difference["S21"], 0)
+        self.assertIsNone(difference["S31"])
 
     def test_missing_endpoints_grid_and_reference_mismatches_block_comparison(self):
         candidate = fixture(self.candidate, "# GHz S DB R 75", ["1", "1.5", "2"],

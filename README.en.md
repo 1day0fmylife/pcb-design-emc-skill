@@ -195,7 +195,7 @@ The DRC importer maps geometry findings to candidate rules. The board inventory 
 
 `estimate-impedance` compares quasi-static microstrip and GCPW estimates for the same substrate and trace width. The comparison illustrates the contribution of lateral ground in idealized cross sections. [Models and worked example](references/interfaces.md#квазистатическая-оценка-поперечного-сечения)
 
-`compare-s4p` compares `S11`, `S21`, `S31`, and `S41` between two four-port Touchstone exports on the same frequency grid. [Format and input setup](references/interfaces.md#сравнение-четырёхпортовых-s-параметров)
+`compare-s4p` compares `S11`, `S21`, `S31`, and `S41` between two four-port Touchstone exports on the same frequency grid. The report includes magnitude changes in dB and the absolute complex difference. [Format and input setup](references/interfaces.md#сравнение-четырёхпортовых-s-параметров)
 
 [The via fence A/B study](examples/via-fence-ab.md) defines geometry and ports with JSON and Gmsh export for comparing the effect of interior via rows. Both Gmsh meshes have shared conductor and dielectric faces. Use `--air-height-mm` to add the air domain and port end faces. Add `--lumped-ports` to create four dedicated excitation surfaces between the signal traces and the lower plane. Air-domain export labels the entire exterior boundary and supports lateral extension above the board. The Palace configuration generator assigns materials, ports, and initial boundary conditions from the mesh labels. Four Palace outputs can be combined into a Touchstone file for `compare-s4p`. The study includes a mesh optimization comparison.
 
