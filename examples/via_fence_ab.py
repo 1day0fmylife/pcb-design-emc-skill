@@ -162,12 +162,25 @@ def gmsh_geometry(model, variant, air_height=None, lumped_ports=False):
                     "port_patches[] += {patch_faces[]};",
                 ])
         for name, x in (("port_near", xmin), ("port_far", xmax)):
-            lines.extend([
-                entity_query("port", "Surface", (x, ymin, zmin, x, ymax, top), margin),
-            ])
+            lines.append(entity_query("port", "Surface", (x, ymin, zmin, x, ymax, top), margin))
             if patches:
                 lines.append("port[] -= {port_patches[]};")
             lines.append(f'Physical Surface("{name}") = {{port[]}};')
+        lines.extend([
+            entity_query("outer_air", "Surface", (xmin, ymin, top, xmax, ymax, top), margin),
+            "outer_substrate[] = {};",
+        ])
+        for y in (ymin, ymax):
+            lines.extend([
+                entity_query("side", "Surface", (xmin, y, zmax, xmax, y, top), margin),
+                "outer_air[] += {side[]};",
+                entity_query("side", "Surface", (xmin, y, zmin, xmax, y, zmax), margin),
+                "outer_substrate[] += {side[]};",
+            ])
+        lines.extend([
+            'Physical Surface("outer_air") = {outer_air[]};',
+            'Physical Surface("outer_substrate") = {outer_substrate[]};',
+        ])
     lines.append('Physical Volume("substrate") = {substrate_parts[]};')
     for sheet in sheets:
         x1, x2 = sheet["x"]
