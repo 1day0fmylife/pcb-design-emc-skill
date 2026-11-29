@@ -196,6 +196,8 @@ python3 scripts/pcb_profile.py export-report examples/relay-review/profile.yaml 
 
 `compare-s4p` сравнивает `S11`, `S21`, `S31` и `S41` двух четырёхпортовых экспортов Touchstone на совпадающей частотной сетке. [Формат и подготовка входов](references/interfaces.md#сравнение-четырёхпортовых-s-параметров)
 
+[Учебная постановка A/B для via fence](examples/via-fence-ab.md) задаёт геометрию, порты и экспорт для сравнения влияния внутренних рядов отверстий.
+
 Реальный экспорт проверен с `kicad-cli` 10.0.8 на официальной QA-плате. Прогон подтвердил обработку двух нарушений максимальной ширины дорожки и совпадение замечаний при разных кодах завершения. [Воспроизводимый прогон KiCad](examples/kicad-multinetclasses/README.md)
 
 Команда `inventory-board path/to/file.kicad_pcb` читает объекты платы по UUID. Опция `import-drc --board path/to/file.kicad_pcb` добавляет к замечаниям сети, слои и RefDes из платы. Для этих режимов нужен модуль `pcbnew` из локальной установки KiCad в используемом Python. Импорт с готовым контекстом работает и без модуля. [Поля и границы инвентаря](references/rules-engine.md#чтение-платы-по-uuid)
