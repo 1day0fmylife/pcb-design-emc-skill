@@ -21,15 +21,17 @@ class ViaFenceMeshTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("gmsh"), "Gmsh is required to verify shared mesh faces")
     def test_conductor_faces_are_on_substrate_boundary(self):
         variants = (("baseline", 6), ("candidate", 63))
-        for (variant, barrel_count), mode in product(variants, ("dry", "air", "lumped")):
+        for (variant, barrel_count), mode in product(variants, ("dry", "air", "lumped", "wide")):
             with self.subTest(variant=variant, mode=mode), tempfile.TemporaryDirectory() as directory:
                 geo = Path(directory) / f"{variant}.geo"
                 mesh = geo.with_suffix(".msh")
                 command = [sys.executable, str(GENERATOR), "--geo", variant]
                 if mode != "dry":
                     command.extend(["--air-height-mm", "2"])
-                if mode == "lumped":
+                if mode in ("lumped", "wide"):
                     command.append("--lumped-ports")
+                if mode == "wide":
+                    command.extend(["--air-side-margin-mm", "2"])
                 with geo.open("w", encoding="utf-8") as output:
                     subprocess.run(command, stdout=output, check=True, timeout=15)
                 result = subprocess.run(
@@ -37,11 +39,11 @@ class ViaFenceMeshTest(unittest.TestCase):
                     capture_output=True, text=True, timeout=120,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assert_shared_faces(mesh, barrel_count, mode != "dry", mode == "lumped")
-                if mode == "lumped":
+                self.assert_shared_faces(mesh, barrel_count, mode != "dry", mode in ("lumped", "wide"), mode == "wide")
+                if mode in ("lumped", "wide"):
                     self.assert_palace_excitations(mesh)
 
-    def assert_shared_faces(self, mesh, barrel_count, with_air=False, lumped=False):
+    def assert_shared_faces(self, mesh, barrel_count, with_air=False, lumped=False, wide=False):
         lines = mesh.read_text(encoding="utf-8").splitlines()
         physical_names = {}
         for record in read_section(lines, "PhysicalNames"):
@@ -73,6 +75,8 @@ class ViaFenceMeshTest(unittest.TestCase):
         if with_air:
             expected_volumes["air"] = barrel_count + 1
             expected.update(port_near=2, port_far=2, via_openings=barrel_count, outer_air=3, outer_substrate=2)
+        if wide:
+            expected["outer_air"] = 5
         terminals = {"port_1": "driven", "port_2": "driven", "port_3": "victim", "port_4": "victim"} if lumped else {}
         if lumped:
             expected.update(dict.fromkeys(terminals, 1), port_near=4, port_far=4)

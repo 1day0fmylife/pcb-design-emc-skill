@@ -50,12 +50,13 @@ def study():
     }
 
 
-def gmsh_geometry(model, variant, air_height=None, lumped_ports=False):
+def gmsh_geometry(model, variant, air_height=None, lumped_ports=False, air_side_margin=0):
     """Сгенерировать геометрию проводников, диэлектрика и опционального воздуха в миллиметрах."""
     dielectric = model["dielectric"]
     xmin, ymin, zmin = dielectric["min_xyz"]
     xmax, ymax, zmax = dielectric["max_xyz"]
     height = zmax - zmin
+    air_ymin, air_ymax = ymin - air_side_margin, ymax + air_side_margin
     radius = model["via_model"]["drill_diameter"] / 2
     centers = model["variants"][variant]["via_centers_xy"]
     sheets = (model["reference_plane"], *model["upper_strips"])
@@ -122,7 +123,7 @@ def gmsh_geometry(model, variant, air_height=None, lumped_ports=False):
     if air_height is not None:
         lines.extend([
             "upper_air = newv;",
-            f"Box(upper_air) = {{{xmin}, {ymin}, {zmax}, {xmax-xmin}, {ymax-ymin}, {air_height}}};",
+            f"Box(upper_air) = {{{xmin}, {air_ymin}, {zmax}, {xmax-xmin}, {air_ymax-air_ymin}, {air_height}}};",
         ])
         volumes += ", drills[], upper_air"
     lines.extend([
@@ -132,7 +133,7 @@ def gmsh_geometry(model, variant, air_height=None, lumped_ports=False):
     if air_height is not None:
         top = zmax + air_height
         lines.extend([
-            entity_query("air_parts", "Volume", (xmin, ymin, zmax, xmax, ymax, top), margin),
+            entity_query("air_parts", "Volume", (xmin, air_ymin, zmax, xmax, air_ymax, top), margin),
             "lower_openings[] = {};",
             "upper_openings[] = {};",
         ])
@@ -162,21 +163,27 @@ def gmsh_geometry(model, variant, air_height=None, lumped_ports=False):
                     "port_patches[] += {patch_faces[]};",
                 ])
         for name, x in (("port_near", xmin), ("port_far", xmax)):
-            lines.append(entity_query("port", "Surface", (x, ymin, zmin, x, ymax, top), margin))
+            lines.append(entity_query("port", "Surface", (x, air_ymin, zmin, x, air_ymax, top), margin))
             if patches:
                 lines.append("port[] -= {port_patches[]};")
             lines.append(f'Physical Surface("{name}") = {{port[]}};')
         lines.extend([
-            entity_query("outer_air", "Surface", (xmin, ymin, top, xmax, ymax, top), margin),
+            entity_query("outer_air", "Surface", (xmin, air_ymin, top, xmax, air_ymax, top), margin),
             "outer_substrate[] = {};",
         ])
-        for y in (ymin, ymax):
+        for y, air_y in ((ymin, air_ymin), (ymax, air_ymax)):
             lines.extend([
-                entity_query("side", "Surface", (xmin, y, zmax, xmax, y, top), margin),
+                entity_query("side", "Surface", (xmin, air_y, zmax, xmax, air_y, top), margin),
                 "outer_air[] += {side[]};",
                 entity_query("side", "Surface", (xmin, y, zmin, xmax, y, zmax), margin),
                 "outer_substrate[] += {side[]};",
             ])
+            if air_side_margin:
+                start, end = sorted((y, air_y))
+                lines.extend([
+                    entity_query("overhang", "Surface", (xmin, start, zmax, xmax, end, zmax), margin),
+                    "outer_air[] += {overhang[]};",
+                ])
         lines.extend([
             'Physical Surface("outer_air") = {outer_air[]};',
             'Physical Surface("outer_substrate") = {outer_substrate[]};',
@@ -214,7 +221,13 @@ if __name__ == "__main__":
     parser.add_argument("--geo", choices=("baseline", "candidate"), help="Экспорт геометрии Gmsh выбранного варианта")
     parser.add_argument("--air-height-mm", type=float, help="Высота области воздуха над платой для экспорта Gmsh")
     parser.add_argument("--lumped-ports", action="store_true", help="Четыре площадки между трассами и нижней плоскостью")
+    parser.add_argument("--air-side-margin-mm", type=float, default=0, help="Боковой вылет верхней области воздуха")
     args = parser.parse_args()
+    if args.air_side_margin_mm:
+        if args.air_height_mm is None:
+            parser.error("--air-side-margin-mm требует --air-height-mm")
+        if not isfinite(args.air_side_margin_mm) or args.air_side_margin_mm < 0:
+            parser.error("--air-side-margin-mm должен быть конечным и неотрицательным")
     if args.lumped_ports and args.air_height_mm is None:
         parser.error("--lumped-ports требует --air-height-mm")
     if args.air_height_mm is not None:
@@ -224,6 +237,6 @@ if __name__ == "__main__":
             parser.error("--air-height-mm должен быть положительным конечным числом")
     model = study()
     if args.geo:
-        print(gmsh_geometry(model, args.geo, args.air_height_mm, args.lumped_ports))
+        print(gmsh_geometry(model, args.geo, args.air_height_mm, args.lumped_ports, args.air_side_margin_mm))
     else:
         print(json.dumps(model, indent=2, allow_nan=False))
