@@ -1,5 +1,6 @@
 """Экспорт учебной постановки via fence A/B в JSON через stdout."""
 
+import argparse
 import json
 
 
@@ -48,5 +49,56 @@ def study():
     }
 
 
+def gmsh_geometry(model, variant):
+    """Сгенерировать поверхности PEC и объём диэлектрика в миллиметрах."""
+    dielectric = model["dielectric"]
+    xmin, ymin, zmin = dielectric["min_xyz"]
+    xmax, ymax, zmax = dielectric["max_xyz"]
+    height = zmax - zmin
+    radius = model["via_model"]["drill_diameter"] / 2
+    centers = model["variants"][variant]["via_centers_xy"]
+    lines = ['SetFactory("OpenCASCADE");', "// Coordinates in mm. Geometry only.",
+             "substrate = newv;",
+             f"Box(substrate) = {{{xmin}, {ymin}, {zmin}, {xmax-xmin}, {ymax-ymin}, {height}}};",
+             "drills[] = {};", "barrels[] = {};"]
+    for x, y in centers:
+        lines.extend([
+            "drill = newv;",
+            f"Cylinder(drill) = {{{x}, {y}, {zmin}, 0, 0, {height}, {radius}}};",
+            "drills[] += {drill};",
+            "rim = newl;",
+            f"Circle(rim) = {{{x}, {y}, {zmin}, {radius}, 0, 2*Pi}};",
+            f"barrel[] = Extrude {{0, 0, {height}}} {{ Curve{{rim}}; }};",
+            "barrels[] += {barrel[1]};",
+        ])
+    lines.extend([
+        "dielectric[] = BooleanDifference{ Volume{substrate}; Delete; }{ Volume{drills[]}; Delete; };",
+        'Physical Volume("substrate") = {dielectric[]};',
+        'Physical Surface("via_barrels") = {barrels[]};',
+    ])
+    for sheet in (model["reference_plane"], *model["upper_strips"]):
+        x1, x2 = sheet["x"]
+        y1, y2 = sheet["y"]
+        z = sheet["z"]
+        drill_centers = [(x, y) for x, y in centers
+                         if x1 <= x - radius and x + radius <= x2 and y1 <= y - radius and y + radius <= y2]
+        lines.extend(["sheet = news;", f"Rectangle(sheet) = {{{x1}, {y1}, {z}, {x2-x1:.12g}, {y2-y1:.12g}}};"])
+        if drill_centers:
+            lines.append("disks[] = {};")
+            for x, y in drill_centers:
+                lines.extend(["disk = news;", f"Disk(disk) = {{{x}, {y}, {z}, {radius}, {radius}}};",
+                              "disks[] += {disk};"])
+            lines.append("metal[] = BooleanDifference{ Surface{sheet}; Delete; }{ Surface{disks[]}; Delete; };")
+            surfaces = "metal[]"
+        else:
+            surfaces = "sheet"
+        lines.append(f'Physical Surface("{sheet["id"]}") = {{{surfaces}}};')
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
-    print(json.dumps(study(), indent=2, allow_nan=False))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--geo", choices=("baseline", "candidate"), help="Экспорт геометрии Gmsh выбранного варианта")
+    args = parser.parse_args()
+    model = study()
+    print(gmsh_geometry(model, args.geo) if args.geo else json.dumps(model, indent=2, allow_nan=False))
