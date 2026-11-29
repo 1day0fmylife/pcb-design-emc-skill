@@ -69,7 +69,7 @@ class ViaFenceMeshTest(unittest.TestCase):
         expected_volumes = {"substrate": 1}
         if with_air:
             expected_volumes["air"] = barrel_count + 1
-            expected.update(port_near=2, port_far=2, via_openings=barrel_count)
+            expected.update(port_near=2, port_far=2, via_openings=barrel_count, outer_air=3, outer_substrate=2)
         terminals = {"port_1": "driven", "port_2": "driven", "port_3": "victim", "port_4": "victim"} if lumped else {}
         if lumped:
             expected.update(dict.fromkeys(terminals, 1), port_near=4, port_far=4)
@@ -78,23 +78,28 @@ class ViaFenceMeshTest(unittest.TestCase):
         surface_edges = defaultdict(set)
         faces = Counter()
         port_materials = defaultdict(set)
+        tagged_exterior = set()
         for (name, nodes), count in conductor_faces.items():
             faces[nodes] += count
             if with_air:
                 surface_edges[name].update(combinations(nodes, 2))
             substrate = volume_faces["substrate"][nodes]
             air = volume_faces["air"][nodes]
+            if substrate + air == 1:
+                tagged_exterior.add(nodes)
             if name in ("port_near", "port_far"):
                 self.assertIn((substrate, air), ((1, 0), (0, 1)))
                 port_materials[name].add((substrate, air))
-            elif name in terminals:
+            elif name in terminals or name == "outer_substrate":
                 self.assertEqual((substrate, air), (1, 0))
-            elif name == "via_openings":
+            elif name in ("via_openings", "outer_air"):
                 self.assertEqual((substrate, air), (0, 1))
             else:
                 expected_air = int(with_air and name != "lower_ground")
                 self.assertEqual((substrate, air), (1, expected_air), name)
         if with_air:
+            domain_faces = volume_faces["substrate"] + volume_faces["air"]
+            self.assertEqual(tagged_exterior, {face for face, count in domain_faces.items() if count == 1})
             for port in ("port_near", "port_far"):
                 self.assertEqual(port_materials[port], {(1, 0), (0, 1)})
                 contacts = []
