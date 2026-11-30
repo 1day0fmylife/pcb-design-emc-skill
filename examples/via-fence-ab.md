@@ -146,7 +146,14 @@ Palace 0.16.0 выполнил четыре расчёта с возбужден
 
 ### Локальное уточнение на 1 ГГц
 
-В Gmsh 4.15.2 добавили фоновое поле `Box` с диапазонами X от −0,1 до 20,1 мм, Y от −1,5 до 1,5 мм и Z от −0,05 до 0,31 мм. Оно охватывает площадки портов, сигнальные зазоры и три ряда отверстий. Задали `VIn` 0,16 или 0,11 мм, `VOut` 0,8 мм и `Thickness` 0,3 мм. `Mesh.MeshSizeFromPoints`, `Mesh.MeshSizeFromCurvature` и `Mesh.MeshSizeExtendFromBoundary` выставили в 0. Остальные настройки геометрии и расчёта сохранили. Локальные размеры относятся к этой численной проверке. [Фоновые поля Gmsh](https://gmsh.info/doc/texinfo/gmsh.html#Specifying-mesh-element-sizes)
+Чтобы воспроизвести локальное уточнение, передайте `--local-mesh-mm` при экспорте обеих моделей. Например, для модели A с шагом 0,11 мм:
+
+```sh
+python3 examples/via_fence_ab.py --geo baseline --air-height-mm 2 \
+  --lumped-ports --local-mesh-mm 0.11 > baseline-local.geo
+```
+
+Этот флаг добавляет фоновое поле `Box` с диапазонами X от −0,1 до 20,1 мм, Y от −1,5 до 1,5 мм и Z от −0,05 до 0,31 мм. Оно охватывает площадки портов, сигнальные зазоры и три ряда отверстий. Задали `VIn` 0,16 или 0,11 мм, `VOut` 0,8 мм и `Thickness` 0,3 мм. `Mesh.MeshSizeFromPoints`, `Mesh.MeshSizeFromCurvature` и `Mesh.MeshSizeExtendFromBoundary` выставили в 0. Остальные настройки геометрии и расчёта сохранили. Локальные размеры относятся к этой численной проверке. [Фоновые поля Gmsh](https://gmsh.info/doc/texinfo/gmsh.html#Specifying-mesh-element-sizes)
 
 | Локальный шаг, мм | Тетраэдры A / B | ΔS11, дБ | ΔS21, дБ | ΔS31, дБ | ΔS41, дБ |
 |---|---:|---:|---:|---:|---:|

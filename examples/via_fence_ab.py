@@ -5,6 +5,9 @@ import json
 from math import isfinite
 
 
+OUTSIDE_MESH_MM = 0.8
+
+
 def study():
     length = 20
     height = 0.152
@@ -50,7 +53,7 @@ def study():
     }
 
 
-def gmsh_geometry(model, variant, air_height=None, lumped_ports=False, air_side_margin=0):
+def gmsh_geometry(model, variant, air_height=None, lumped_ports=False, air_side_margin=0, local_mesh_mm=None):
     """Сгенерировать геометрию проводников, диэлектрика и опционального воздуха в миллиметрах."""
     dielectric = model["dielectric"]
     xmin, ymin, zmin = dielectric["min_xyz"]
@@ -207,6 +210,23 @@ def gmsh_geometry(model, variant, air_height=None, lumped_ports=False, air_side_
     if air_height is not None:
         lines.append("barrels[] -= {lower_openings[], upper_openings[]};")
     lines.append('Physical Surface("via_barrels") = {barrels[]};')
+    if local_mesh_mm is not None:
+        lines.extend([
+            "Field[1] = Box;",
+            f"Field[1].VIn = {local_mesh_mm};",
+            f"Field[1].VOut = {OUTSIDE_MESH_MM};",
+            "Field[1].XMin = -0.1;",
+            "Field[1].XMax = 20.1;",
+            "Field[1].YMin = -1.5;",
+            "Field[1].YMax = 1.5;",
+            "Field[1].ZMin = -0.05;",
+            "Field[1].ZMax = 0.31;",
+            "Field[1].Thickness = 0.3;",
+            "Background Field = 1;",
+            "Mesh.MeshSizeFromPoints = 0;",
+            "Mesh.MeshSizeFromCurvature = 0;",
+            "Mesh.MeshSizeExtendFromBoundary = 0;",
+        ])
     return "\n".join(lines)
 
 
@@ -222,7 +242,13 @@ if __name__ == "__main__":
     parser.add_argument("--air-height-mm", type=float, help="Высота области воздуха над платой для экспорта Gmsh")
     parser.add_argument("--lumped-ports", action="store_true", help="Четыре площадки между трассами и нижней плоскостью")
     parser.add_argument("--air-side-margin-mm", type=float, default=0, help="Боковой вылет верхней области воздуха")
+    parser.add_argument("--local-mesh-mm", type=float, help="Целевой шаг в области портов, зазоров и отверстий")
     args = parser.parse_args()
+    if args.local_mesh_mm is not None:
+        if not args.geo:
+            parser.error("--local-mesh-mm требует --geo")
+        if not isfinite(args.local_mesh_mm) or not 0 < args.local_mesh_mm <= OUTSIDE_MESH_MM:
+            parser.error(f"--local-mesh-mm должен быть больше нуля и не превышать внешний шаг {OUTSIDE_MESH_MM} мм")
     if args.air_side_margin_mm:
         if args.air_height_mm is None:
             parser.error("--air-side-margin-mm требует --air-height-mm")
@@ -237,6 +263,7 @@ if __name__ == "__main__":
             parser.error("--air-height-mm должен быть положительным конечным числом")
     model = study()
     if args.geo:
-        print(gmsh_geometry(model, args.geo, args.air_height_mm, args.lumped_ports, args.air_side_margin_mm))
+        print(gmsh_geometry(model, args.geo, args.air_height_mm, args.lumped_ports,
+                            args.air_side_margin_mm, args.local_mesh_mm))
     else:
         print(json.dumps(model, indent=2, allow_nan=False))

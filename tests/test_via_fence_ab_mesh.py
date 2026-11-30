@@ -31,7 +31,7 @@ class ViaFenceMeshTest(unittest.TestCase):
                 if mode in ("lumped", "wide"):
                     command.append("--lumped-ports")
                 if mode == "wide":
-                    command.extend(["--air-side-margin-mm", "2"])
+                    command.extend(["--air-side-margin-mm", "2", "--local-mesh-mm", "0.16"])
                 with geo.open("w", encoding="utf-8") as output:
                     subprocess.run(command, stdout=output, check=True, timeout=15)
                 result = subprocess.run(
