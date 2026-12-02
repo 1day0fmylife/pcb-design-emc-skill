@@ -21,17 +21,19 @@ class ViaFenceMeshTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("gmsh"), "Gmsh is required to verify shared mesh faces")
     def test_conductor_faces_are_on_substrate_boundary(self):
         variants = (("baseline", 6), ("candidate", 63))
-        for (variant, barrel_count), mode in product(variants, ("dry", "air", "lumped", "wide")):
+        for (variant, barrel_count), mode in product(variants, ("dry", "air", "lumped", "wide", "narrow")):
             with self.subTest(variant=variant, mode=mode), tempfile.TemporaryDirectory() as directory:
                 geo = Path(directory) / f"{variant}.geo"
                 mesh = geo.with_suffix(".msh")
                 command = [sys.executable, str(GENERATOR), "--geo", variant]
                 if mode != "dry":
                     command.extend(["--air-height-mm", "2"])
-                if mode in ("lumped", "wide"):
+                if mode in ("lumped", "wide", "narrow"):
                     command.append("--lumped-ports")
-                if mode == "wide":
+                if mode in ("wide", "narrow"):
                     command.extend(["--air-side-margin-mm", "2", "--local-mesh-mm", "0.16"])
+                if mode == "narrow":
+                    command.extend(["--port-width-mm", "0.146"])
                 with geo.open("w", encoding="utf-8") as output:
                     subprocess.run(command, stdout=output, check=True, timeout=15)
                 result = subprocess.run(
@@ -39,8 +41,12 @@ class ViaFenceMeshTest(unittest.TestCase):
                     capture_output=True, text=True, timeout=120,
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assert_shared_faces(mesh, barrel_count, mode != "dry", mode in ("lumped", "wide"), mode == "wide")
-                if mode in ("lumped", "wide"):
+                lumped = mode in ("lumped", "wide", "narrow")
+                self.assert_shared_faces(mesh, barrel_count, mode != "dry", lumped,
+                                         mode in ("wide", "narrow"))
+                if mode == "narrow":
+                    self.assert_port_width(mesh)
+                if mode in ("lumped", "wide", "narrow"):
                     self.assert_palace_excitations(mesh)
 
     def assert_shared_faces(self, mesh, barrel_count, with_air=False, lumped=False, wide=False):
@@ -125,6 +131,27 @@ class ViaFenceMeshTest(unittest.TestCase):
             end = "port_near" if port in ("port_1", "port_3") else "port_far"
             self.assertTrue(surface_edges[port] & surface_edges[end], port)
         self.assertTrue(all(count == 1 for count in faces.values()), "Duplicate physical surface triangles")
+
+    def assert_port_width(self, mesh):
+        lines = mesh.read_text(encoding="utf-8").splitlines()
+        port_tags = {}
+        for record in read_section(lines, "PhysicalNames"):
+            dimension, tag, name = record.split(maxsplit=2)
+            if dimension == "2" and name.strip('"') in ("port_1", "port_2", "port_3", "port_4"):
+                port_tags[int(tag)] = name.strip('"')
+        y_coordinates = {}
+        for record in read_section(lines, "Nodes"):
+            node, _, y, _ = record.split()
+            y_coordinates[int(node)] = float(y)
+        port_y = defaultdict(set)
+        for record in read_section(lines, "Elements"):
+            _, kind, tag_count, *fields = map(int, record.split())
+            if kind == 2 and fields[0] in port_tags:
+                port_y[port_tags[fields[0]]].update(y_coordinates[node] for node in fields[tag_count:])
+        for index, center in enumerate((-0.598, -0.598, 0.598, 0.598), 1):
+            coords = port_y[f"port_{index}"]
+            self.assertAlmostEqual(min(coords), center - 0.073)
+            self.assertAlmostEqual(max(coords), center + 0.073)
 
     def assert_palace_excitations(self, mesh):
         groups = {}

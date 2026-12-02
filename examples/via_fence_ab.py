@@ -53,7 +53,8 @@ def study():
     }
 
 
-def gmsh_geometry(model, variant, air_height=None, lumped_ports=False, air_side_margin=0, local_mesh_mm=None):
+def gmsh_geometry(model, variant, air_height=None, lumped_ports=False, air_side_margin=0,
+                  local_mesh_mm=None, port_width_mm=None):
     """Сгенерировать геометрию проводников, диэлектрика и опционального воздуха в миллиметрах."""
     dielectric = model["dielectric"]
     xmin, ymin, zmin = dielectric["min_xyz"]
@@ -113,6 +114,9 @@ def gmsh_geometry(model, variant, air_height=None, lumped_ports=False, air_side_
         for port in model["ports"]:
             x = port["x"]
             y1, y2 = strips[port["strip"]]["y"]
+            if port_width_mm is not None:
+                inset = (y2 - y1 - port_width_mm) / 2
+                y1, y2 = y1 + inset, y2 - inset
             patches.append((f'port_{port["number"]}', (x, y1, zmin, x, y2, zmax)))
             lines.extend([
                 "patch = news;",
@@ -243,7 +247,17 @@ if __name__ == "__main__":
     parser.add_argument("--lumped-ports", action="store_true", help="Четыре площадки между трассами и нижней плоскостью")
     parser.add_argument("--air-side-margin-mm", type=float, default=0, help="Боковой вылет верхней области воздуха")
     parser.add_argument("--local-mesh-mm", type=float, help="Целевой шаг в области портов, зазоров и отверстий")
+    parser.add_argument("--port-width-mm", type=float, help="Ширина площадки возбуждения по Y в миллиметрах")
     args = parser.parse_args()
+    model = study()
+    if args.port_width_mm is not None:
+        if not args.lumped_ports:
+            parser.error("--port-width-mm требует --lumped-ports")
+        signals = {port["strip"] for port in model["ports"]}
+        max_width = min(strip["y"][1] - strip["y"][0]
+                        for strip in model["upper_strips"] if strip["id"] in signals)
+        if not isfinite(args.port_width_mm) or not 0 < args.port_width_mm <= max_width:
+            parser.error(f"--port-width-mm должен быть положительным и не превышать ширину трассы {max_width:g} мм")
     if args.local_mesh_mm is not None:
         if not args.geo:
             parser.error("--local-mesh-mm требует --geo")
@@ -261,9 +275,8 @@ if __name__ == "__main__":
             parser.error("--air-height-mm требует --geo")
         if not isfinite(args.air_height_mm) or args.air_height_mm <= 0:
             parser.error("--air-height-mm должен быть положительным конечным числом")
-    model = study()
     if args.geo:
         print(gmsh_geometry(model, args.geo, args.air_height_mm, args.lumped_ports,
-                            args.air_side_margin_mm, args.local_mesh_mm))
+                            args.air_side_margin_mm, args.local_mesh_mm, args.port_width_mm))
     else:
         print(json.dumps(model, indent=2, allow_nan=False))
